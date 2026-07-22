@@ -92,6 +92,9 @@ apps/desktop/test-results/
 .continue/
 .devin/
 .sourcegraph/
+AGENTS.md
+.verify-result.json
+
 
 
 # Stale artifacts (M5 cleanup)
