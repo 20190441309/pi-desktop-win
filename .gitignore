@@ -60,6 +60,11 @@ apps/desktop/.electron-cache/
 *.AppImage
 *.snap
 
+# Root scratch images
+/error.png
+/logo.png
+/3d4eab61-*.png
+
 # Temporary files
 tmp/
 temp/
@@ -79,6 +84,15 @@ apps/desktop/test-results/
 .idea/
 .vscode/
 .mavis/
+.omc/
+.omh/
+.copilot/
+.aider/
+.windsurf/
+.continue/
+.devin/
+.sourcegraph/
+
 
 # Stale artifacts (M5 cleanup)
 *.tserrors.txt

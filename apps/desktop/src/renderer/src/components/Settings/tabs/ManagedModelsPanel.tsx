@@ -8,6 +8,7 @@ import { isIpcError, type ManagedModelEntry, type ManagedModelsResult, type Mana
 import { SectionTitle, SettingsCard, SettingsPage } from '../_shared';
 import { useFocusTrap } from '../../../hooks/useFocusTrap';
 import { useMotionPresence } from '../../../hooks/useMotionPresence';
+import { BUILTIN_PROVIDERS } from './built-in-providers';
 
 type ModelFormState = {
     originalProviderId?: string;
@@ -43,8 +44,12 @@ const emptyModelForm: ModelFormState = {
 
 const providerApiOptions = [
     { value: 'openai-completions', label: 'OpenAI 兼容' },
+    { value: 'openai-responses', label: 'OpenAI Responses' },
     { value: 'openai-codex-responses', label: 'Codex' },
     { value: 'anthropic-messages', label: 'Claude Code' },
+    { value: 'google-generative-ai', label: 'Google Gemini' },
+    { value: 'mistral-conversations', label: 'Mistral' },
+    { value: 'azure-openai-responses', label: 'Azure OpenAI Responses' },
 ];
 
 function apiFromApiType(apiType?: string): string | undefined {
@@ -265,6 +270,33 @@ export function ManagedModelsPanel({ onPiConfigChanged }: { onPiConfigChanged: (
                     <button type="button" onClick={() => setForm(null)} className="settings-pressable rounded-md px-2 py-1 text-sm transition-[transform,background-color] duration-150 ease-out hover:bg-[var(--mm-bg-sidebar)]">关闭</button>
                 </div>
                 <div className="grid min-h-0 grid-cols-2 gap-4 overflow-y-auto p-5">
+                    <label className="col-span-2 block text-xs font-medium text-[var(--mm-text-secondary)]">
+                        选择内置供应商（快速填充）
+                        <select
+                            value=""
+                            onChange={(event) => {
+                                const selected = BUILTIN_PROVIDERS.find((p) => p.id === event.target.value);
+                                if (!selected) return;
+                                setForm({
+                                    ...emptyModelForm,
+                                    providerId: selected.id,
+                                    providerName: selected.name,
+                                    baseUrl: selected.baseUrl,
+                                    api: selected.api,
+                                    modelId: selected.defaultModelId,
+                                    modelName: selected.defaultModelName,
+                                    contextWindow: String(selected.contextWindow),
+                                    reasoning: selected.reasoning,
+                                });
+                            }}
+                            className="mt-1 w-full rounded-lg border border-[var(--mm-border)] bg-[var(--mm-bg-panel)] px-3 py-2 text-sm text-[var(--mm-text-primary)]"
+                        >
+                            <option value="">— 选择供应商快速填充 —</option>
+                            {BUILTIN_PROVIDERS.map((p) => (
+                                <option key={p.id} value={p.id}>{p.name}</option>
+                            ))}
+                        </select>
+                    </label>
                     <FormInput inputRef={providerIdInputRef} label="Provider ID" value={displayedForm.providerId} onChange={(providerId) => setForm({ ...displayedForm, providerId })} />
                     <FormInput label="Provider 名称" value={displayedForm.providerName} onChange={(providerName) => setForm({ ...displayedForm, providerName })} />
                     <FormInput className="col-span-2" label="Base URL" value={displayedForm.baseUrl} onChange={(baseUrl) => setForm({ ...displayedForm, baseUrl })} />

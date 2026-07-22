@@ -60,6 +60,7 @@ export default defineConfig({
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
         build: {
+      target: 'esnext',
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/renderer/index.html'),
@@ -72,6 +73,11 @@ export default defineConfig({
       __APP_VERSION__: JSON.stringify(pkg.version),
     },
     plugins: [react()],
+    optimizeDeps: {
+      esbuildOptions: {
+        target: 'esnext',
+      },
+    },
     resolve: {
       alias: {
         '@': resolve(__dirname, 'src/renderer/src'),

@@ -120,8 +120,12 @@ describe("ManagedModelsPanel model actions", () => {
         const apiSelect = screen.getByLabelText("API 类型");
         expect(within(apiSelect).getAllByRole("option").map((option) => option.textContent)).toEqual([
             "OpenAI 兼容",
+            "OpenAI Responses",
             "Codex",
             "Claude Code",
+            "Google Gemini",
+            "Mistral",
+            "Azure OpenAI Responses",
         ]);
     });
 

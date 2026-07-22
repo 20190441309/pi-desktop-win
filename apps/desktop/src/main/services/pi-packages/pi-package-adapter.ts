@@ -13,6 +13,23 @@ function windowsNpmBinPath(): string {
     return join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "npm");
 }
 
+/** Detect the real npm global prefix (may differ from APPDATA/npm). */
+function npmGlobalPrefix(): string | null {
+    // Check env vars first (fast, no child process)
+    const envPrefix = process.env.NPM_CONFIG_PREFIX ?? process.env.NPM_CONFIG_GLOBALPREFIX;
+    if (envPrefix) return envPrefix;
+    // Try reading npmrc prefix key
+    try {
+        const npmrc = join(process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"), "npm", "etc", "npmrc");
+        if (existsSync(npmrc)) {
+            const content = readFileSync(npmrc, "utf-8");
+            const match = content.match(/^prefix\s*=\s*(.+)$/im);
+            if (match?.[1]) return match[1].trim();
+        }
+    } catch { /* ignore */ }
+    return null;
+}
+
 function piEnv(): NodeJS.ProcessEnv {
     const envPath = process.env.PATH ?? process.env.Path ?? "";
     const windowsNpmBin = windowsNpmBinPath();
@@ -28,25 +45,37 @@ function piEnv(): NodeJS.ProcessEnv {
     };
 }
 
-function quoteCmdArg(value: string): string {
-    return `"${value.replace(/(["^&|<>])/g, "^$1")}"`;
-}
-
-function resolvePiInvocation(args: string[]): { command: string; args: string[]; windowsVerbatimArguments?: boolean } {
+function resolvePiInvocation(args: string[]): { command: string; args: string[] } {
     if (process.platform !== "win32") return { command: "pi", args };
 
-    const npmBin = windowsNpmBinPath();
-    const cliJs = join(npmBin, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "cli.js");
-    if (existsSync(cliJs)) {
-        return { command: "node", args: [cliJs, ...args] };
+    // Build candidate npm bin directories to search for pi CLI
+    const candidates = [windowsNpmBinPath()];
+    const prefix = npmGlobalPrefix();
+    if (prefix && !candidates.includes(prefix)) candidates.push(prefix);
+    // Also try ~/npm-global (common non-default prefix)
+    const homeNpm = join(homedir(), "npm-global");
+    if (!candidates.includes(homeNpm)) candidates.push(homeNpm);
+
+    for (const bin of candidates) {
+        const cliJs = join(bin, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "cli.js");
+        if (existsSync(cliJs)) {
+            return { command: "node", args: [cliJs, ...args] };
+        }
+    }
+    for (const bin of candidates) {
+        const npmShim = join(bin, "pi.cmd");
+        if (existsSync(npmShim)) {
+            return {
+                command: process.env.ComSpec ?? "cmd.exe",
+                args: ["/d", "/c", npmShim, ...args],
+            };
+        }
     }
 
-    const npmShim = join(npmBin, "pi.cmd");
-    const command = existsSync(npmShim) ? npmShim : "pi.cmd";
+    // Fallback: hope pi.cmd is in PATH
     return {
         command: process.env.ComSpec ?? "cmd.exe",
-        args: ["/d", "/c", [command, ...args].map(quoteCmdArg).join(" ")],
-        windowsVerbatimArguments: true,
+        args: ["/d", "/c", "pi.cmd", ...args],
     };
 }
 
@@ -58,7 +87,6 @@ function execPi(args: string[], timeout = 60_000): Promise<{ stdout: string; std
             env,
             timeout,
             windowsHide: true,
-            windowsVerbatimArguments: invocation.windowsVerbatimArguments,
         }, (error, stdout, stderr) => {
             if (error) {
                 reject(new Error(`${error.message}${stderr ? `\n${stderr}` : ""}`));
