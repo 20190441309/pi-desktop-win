@@ -67,6 +67,6 @@ electronDownload:
 # Release workflow 使用 PI_DESKTOP_ENABLE_AUTO_UPDATE=1 重新构建 main bundle，应用内更新入口才会启用。
 publish:
   provider: github
-  owner: ChisaAlter
-  repo: pi-agent-desktop
+  owner: 20190441309
+  repo: pi-desktop-win
   releaseType: release
