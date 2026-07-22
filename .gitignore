@@ -131,6 +131,8 @@ calculator.py
 # Probe / scratch
 _probe.bat
 test-results.csv
+lefthook.yml
+
 test-cases.md
 opencode.jsonc
 
