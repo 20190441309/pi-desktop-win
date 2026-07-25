@@ -21,3 +21,8 @@ export {
 
 export { RightRail } from "./RightRail";
 
+export {
+    WorkbenchRail,
+    type WorkbenchRailTab,
+} from "./WorkbenchRail";
+

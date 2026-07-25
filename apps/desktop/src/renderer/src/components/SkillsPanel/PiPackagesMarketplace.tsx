@@ -73,8 +73,8 @@ export function PiPackagesMarketplace(): React.JSX.Element {
     .sort((a, b) => scoreRecommended(a) - scoreRecommended(b));
 
   return (
-    <div className="min-w-0 p-4">
-      <div className="mb-3 flex items-center justify-between gap-3">
+    <div className="box-border min-h-0 w-full min-w-0 p-4">
+      <div className="mb-3 flex w-full min-w-0 items-center justify-between gap-3">
         <div className="min-w-0 text-xs text-[var(--mm-text-tertiary)]">
           Pi 插件目录
         </div>
@@ -130,18 +130,18 @@ export function PiPackagesMarketplace(): React.JSX.Element {
           {query ? "没有找到匹配的 Pi 插件" : "Pi 插件市场暂时不可用，可打开 pi.dev/packages 查看"}
         </div>
       ) : (
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-3">
+        <div className="grid w-full grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
           {visible.map((pkg) => {
             const installedNow = pkg.installed || installedSources.has(pkg.source);
             const busy = actionSource === pkg.source;
             return (
-              <article key={pkg.source} className="flex min-h-[168px] flex-col rounded-lg border border-[var(--mm-border)] bg-[var(--mm-bg-panel)] p-3">
+              <article key={pkg.source} className="flex h-full min-h-[168px] min-w-0 flex-col rounded-lg border border-[var(--mm-border)] bg-[var(--mm-bg-panel)] p-3">
                 <div className="mb-2 flex items-start justify-between gap-2">
-                  <h3 className="min-w-0 truncate text-sm font-medium text-[var(--mm-text-primary)]" title={pkg.name}>{pkg.name}</h3>
+                  <h3 className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--mm-text-primary)]" title={pkg.name}>{pkg.name}</h3>
                   <span className="shrink-0 rounded bg-[var(--mm-bg-sidebar)] px-1.5 py-0.5 text-[10px] text-[var(--mm-text-tertiary)]">Pi</span>
                 </div>
-                <p className="line-clamp-3 flex-1 text-xs leading-5 text-[var(--mm-text-secondary)]">{pkg.description || "暂无描述"}</p>
-                <div className="mt-3 flex items-center justify-between gap-2">
+                <p className="line-clamp-3 min-h-[3.75rem] flex-1 text-xs leading-5 text-[var(--mm-text-secondary)]">{pkg.description || "暂无描述"}</p>
+                <div className="mt-auto flex items-center justify-between gap-2 pt-3">
                   <button
                     type="button"
                     onClick={() => {

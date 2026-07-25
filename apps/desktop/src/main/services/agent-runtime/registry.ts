@@ -322,6 +322,27 @@ function promptFailureDetails(error: unknown): string {
         const session = runtime.session.session;
         const model = session.model;
         const stats = session.getSessionStats();
+        const contextUsage = (stats as {
+            contextUsage?: { tokens?: number; contextWindow?: number; percent?: number };
+        }).contextUsage;
+        const contextTokens = typeof contextUsage?.tokens === "number" ? contextUsage.tokens : null;
+        const contextWindow = typeof contextUsage?.contextWindow === "number"
+            ? contextUsage.contextWindow
+            : (typeof model?.contextWindow === "number" ? model.contextWindow : null);
+        let contextPercent: number | null = typeof contextUsage?.percent === "number"
+            ? contextUsage.percent
+            : null;
+        if (
+            contextPercent == null
+            && contextTokens != null
+            && contextWindow != null
+            && contextWindow > 0
+        ) {
+            contextPercent = (contextTokens / contextWindow) * 100;
+        }
+        if (contextPercent != null) {
+            contextPercent = Math.max(0, Math.min(100, contextPercent));
+        }
         return {
             agentId,
             status: runtime.tab.status,
@@ -339,6 +360,9 @@ function promptFailureDetails(error: unknown): string {
                 output: stats.tokens.output,
                 total: stats.tokens.total,
             },
+            contextTokens,
+            contextWindow,
+            contextPercent,
         };
     }
 

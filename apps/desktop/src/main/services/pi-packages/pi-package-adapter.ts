@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
 import type { InstalledPiPackage, PiPackageActionResult, PiPackageInfo } from "@shared";
+import { MANAGED_RUNTIME_ROOT } from "../pi-session/managed-runtime";
 
 const CATALOG_URL = "https://pi.dev/packages";
 const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -46,6 +47,19 @@ function piEnv(): NodeJS.ProcessEnv {
 }
 
 function resolvePiInvocation(args: string[]): { command: string; args: string[] } {
+    // 0. 优先托管 runtime：与 pi-driver / sdk-runtime 对齐，保证插件市场用的 pi 版本
+    //    和桌面端实际运行 / UI 显示的版本一致，避免插件按错版本 API 安装。
+    const managedCli = join(MANAGED_RUNTIME_ROOT, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "cli.js");
+    if (existsSync(managedCli)) {
+        return { command: "node", args: [managedCli, ...args] };
+    }
+    if (process.platform === "win32") {
+        const managedCmd = join(MANAGED_RUNTIME_ROOT, "node_modules", ".bin", "pi.cmd");
+        if (existsSync(managedCmd)) {
+            return { command: process.env.ComSpec ?? "cmd.exe", args: ["/d", "/c", managedCmd, ...args] };
+        }
+    }
+
     if (process.platform !== "win32") return { command: "pi", args };
 
     // Build candidate npm bin directories to search for pi CLI
@@ -209,17 +223,75 @@ export async function listInstalledPackages(): Promise<InstalledPiPackage[]> {
     return [...bySource.values()];
 }
 
+/**
+ * Search the full npm registry (not just the curated pi.dev catalog) so that
+ * packages like `pi-multimodal-proxy` — which are published to npm but omitted
+ * from the curated catalog page — remain discoverable from the desktop app.
+ *
+ * Only Pi-related packages are kept: the package name must start with `pi-`
+ * (or `@scope/pi-`). This filters out unrelated hits such as `http-proxy-agent`
+ * that npm's full-text search still returns for a `pi` query.
+ */
+export async function searchNpmPackages(query: string, size = 25): Promise<PiPackageInfo[]> {
+    const q = query.trim();
+    if (!q) return [];
+    const url = `https://registry.npmjs.org/-/v1/search?text=${encodeURIComponent(q)}&size=${size}`;
+    let data: NpmSearchResponse;
+    try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`npm registry search returned HTTP ${res.status}`);
+        data = (await res.json()) as NpmSearchResponse;
+    } catch (err) {
+        // Registry search is a best-effort supplement; never break catalog search.
+        console.warn("[pi-package-adapter] npm registry search failed:", err);
+        return [];
+    }
+    const piPackageRe = /(?:^|\/)pi[\-@]/i;
+    const results: PiPackageInfo[] = [];
+    for (const entry of data.objects ?? []) {
+        const pkg = entry.package;
+        if (!pkg?.name) continue;
+        if (!piPackageRe.test(pkg.name)) continue;
+        results.push({
+            name: pkg.name,
+            source: `npm:${pkg.name}`,
+            description: pkg.description ?? "",
+            url: `https://www.npmjs.com/package/${pkg.name}`,
+            installed: false,
+        });
+    }
+    return results;
+}
+
 export async function searchPackages(query: string): Promise<PiPackageInfo[]> {
     const installed = new Set((await listInstalledPackages()).map((item) => item.source));
-    const packages = await fetchPackageCatalog();
     const q = query.trim().toLowerCase();
-    return packages
+
+    const catalog = await fetchPackageCatalog().catch(() => [] as PiPackageInfo[]);
+    const npmResults = await searchNpmPackages(query);
+
+    // Merge catalog + npm results, deduplicating by source (npm result wins on
+    // metadata since it carries the latest version/description from the registry).
+    const bySource = new Map<string, PiPackageInfo>();
+    for (const pkg of catalog) {
+        if (!bySource.has(pkg.source)) bySource.set(pkg.source, pkg);
+    }
+    for (const pkg of npmResults) {
+        bySource.set(pkg.source, pkg);
+    }
+
+    return [...bySource.values()]
         .map((pkg) => ({ ...pkg, installed: installed.has(pkg.source) }))
         .filter((pkg) => {
             if (!q) return true;
             return `${pkg.name} ${pkg.description} ${pkg.source}`.toLowerCase().includes(q);
         })
         .slice(0, 80);
+}
+
+interface NpmSearchResponse {
+    total?: number;
+    objects?: Array<{ package: { name: string; version?: string; description?: string } }>;
 }
 
 export async function installPackage(source: string): Promise<PiPackageActionResult> {
@@ -241,11 +313,37 @@ export async function removePackage(source: string): Promise<PiPackageActionResu
     };
 }
 
+/** Read the installed version of a Pi npm package from its package.json, or null if not installed. */
+function readInstalledVersion(name: string): string | null {
+    const pkgJson = join(homedir(), ".pi", "agent", "npm", "node_modules", name, "package.json");
+    if (!existsSync(pkgJson)) return null;
+    try {
+        const pkg = JSON.parse(readFileSync(pkgJson, "utf-8")) as { version?: string };
+        return pkg.version ?? null;
+    } catch {
+        return null;
+    }
+}
+
 export async function updatePackage(source: string): Promise<PiPackageActionResult> {
+    const name = source.replace(/^npm:/, "");
+    const before = readInstalledVersion(name);
     await execPi(["update", source], 120_000);
+    const after = readInstalledVersion(name);
+
+    // Pi CLI always prints "Updated <source>" even when nothing changed, so we
+    // compare the installed package.json version before/after to distinguish a
+    // real update from an already-up-to-date package.
+    if (before && after && before === after) {
+        return {
+            success: true,
+            message: `${name} 已是最新版本${after ? ` (v${after})` : ""}`,
+            requiresRestart: false,
+        };
+    }
     return {
         success: true,
-        message: `已更新 ${source}`,
+        message: `已更新 ${name}${after ? ` 到 v${after}` : " 到最新版本"}`,
         requiresRestart: true,
     };
 }

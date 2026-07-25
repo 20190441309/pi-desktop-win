@@ -411,11 +411,20 @@ const agentRegistry = new AgentRuntimeRegistry({
     return sessionPath;
   },
   getPiAgentConfig: () => piAgentConfig,
-  getTaskService: () => taskService,
-  getMemoryService: () => memoryService,
+  getTaskService: () => getTaskService(),
+  getMemoryService: () => getMemoryService(),
   getModeOptions: getLongHorizonModeOptions,
   getSubagentManager: () => subagentManager,
-  onTurnEnd: (workspaceId, agentId) => goalService?.onTurnEnd(workspaceId, agentId),
+  // 首次 turn_end 且 long-horizon goal 开启时才拉起 GoalService
+  onTurnEnd: (workspaceId, agentId) => {
+    const longHorizon = normalizeLongHorizonSettings(
+      store.get('settings').longHorizon ?? DEFAULT_LONG_HORIZON_SETTINGS,
+    );
+    if (!longHorizon.enabled || !longHorizon.goal.enabled) return;
+    void getGoalService().onTurnEnd(workspaceId, agentId).catch((err) => {
+      log.warn('[Main] GoalService.onTurnEnd failed:', err);
+    });
+  },
 });
 if (process.env.CI === "1" || process.env.NODE_ENV === "test") {
   (globalThis as PiDesktopTestGlobals).__PI_DESKTOP_TEST_AGENT_REGISTRY__ = agentRegistry;
@@ -431,6 +440,125 @@ let taskService: TaskService | null = null;
 let markdownMemoryService: MarkdownMemoryService | null = null;
 let sessionSummaryService: SessionSummaryService | null = null;
 let autoScheduler: AutoScheduler | null = null;
+
+/** long-horizon / subagent 重服务：首次使用时再打开 SQLite，缩短冷启动 */
+function getLongHorizonRoot(): string {
+  return join(app.getPath('userData'), 'long-horizon');
+}
+
+function getMemoryService(): MemoryService {
+  memoryService ??= new MemoryService({ rootDir: getLongHorizonRoot() });
+  return memoryService;
+}
+
+function getTaskService(): TaskService {
+  taskService ??= new TaskService(getMemoryService().getDatabase());
+  return taskService;
+}
+
+function getJudgeModelClient(): JudgeModelClient {
+  judgeModelClient ??= new JudgeModelClient({
+    resolveProvider: resolveJudgeProvider,
+    resolveApiKey: resolveJudgeApiKey,
+  });
+  return judgeModelClient;
+}
+
+function getGoalService(): GoalService {
+  if (goalService) return goalService;
+  goalService = new GoalService({
+    database: getMemoryService().getDatabase(),
+    legacyStateFile: join(getLongHorizonRoot(), 'goals.json'),
+    send: (channel, _workspaceId, payload) => sendToRenderer(channel, payload),
+    taskService: getTaskService(),
+    getLongHorizonSettings: () =>
+      normalizeLongHorizonSettings(store.get('settings').longHorizon ?? DEFAULT_LONG_HORIZON_SETTINGS),
+    judgeModelClient: getJudgeModelClient(),
+    agentSessionLookup: (workspaceId) => {
+      const agent = agentRegistry.findDefaultAgent(workspaceId);
+      if (agent) {
+        try {
+          const ws = agentRegistry.getWorkspaceSession(agent.id);
+          return {
+            followUp: async (message: string) => {
+              await ws.session.sendUserMessage(message, { deliverAs: 'followUp' } as never);
+            },
+          };
+        } catch (err) {
+          log.warn('[Main] GoalService agentSessionLookup: agent registry miss, falling back to piRegistry:', err);
+        }
+      }
+      const ws = piRegistry.tryGetWorkspaceSession(workspaceId);
+      if (!ws) return null;
+      return {
+        followUp: async (message: string) => {
+          await ws.session.sendUserMessage(message, { deliverAs: 'followUp' } as never);
+        },
+      };
+    },
+    resolveActiveModel,
+    transcriptLookup: lookupTranscript,
+  });
+  return goalService;
+}
+
+function getCheckpointService(): CheckpointService {
+  checkpointService ??= new CheckpointService(getMemoryService());
+  return checkpointService;
+}
+
+function getMarkdownMemoryService(): MarkdownMemoryService {
+  markdownMemoryService ??= new MarkdownMemoryService({});
+  return markdownMemoryService;
+}
+
+function getSessionSummaryService(): SessionSummaryService {
+  sessionSummaryService ??= new SessionSummaryService(getSessionRepository());
+  return sessionSummaryService;
+}
+
+function ensureAutoScheduler(): AutoScheduler {
+  if (autoScheduler) return autoScheduler;
+  const subagentSpawnHandlerDeps: SubagentSpawnHandlerDeps = {
+    subagentManager,
+    agentRegistry,
+    get memoryService() {
+      return getMemoryService();
+    },
+    get markdownMemoryService() {
+      return getMarkdownMemoryService();
+    },
+    get sessionSummaryService() {
+      return getSessionSummaryService();
+    },
+    setLastRunAt: (workspaceId, type, ts) => {
+      const map = store.get('subagentLastRunAt') ?? {};
+      map[`${workspaceId}:${type}`] = ts;
+      store.set('subagentLastRunAt', map);
+    },
+  };
+  autoScheduler = new AutoScheduler({
+    subagentManager,
+    getWorkspaces: () => store.get('workspaces'),
+    getAgentForWorkspace: (workspaceId) => agentRegistry.findDefaultAgent(workspaceId),
+    getLongHorizonSettings: (_workspaceId) =>
+      normalizeLongHorizonSettings(store.get('settings').longHorizon ?? DEFAULT_LONG_HORIZON_SETTINGS),
+    spawn: createAutoSchedulerSpawnHandler(
+      subagentSpawnHandlerDeps,
+      (id) => store.get('workspaces').find((w) => w.id === id),
+    ),
+    getLastRunAt: (workspaceId, type: ScheduledSubagentType) => {
+      const map = store.get('subagentLastRunAt') ?? {};
+      return map[`${workspaceId}:${type}`];
+    },
+    setLastRunAt: (workspaceId, type: ScheduledSubagentType, ts: number) => {
+      const map = store.get('subagentLastRunAt') ?? {};
+      map[`${workspaceId}:${type}`] = ts;
+      store.set('subagentLastRunAt', map);
+    },
+  });
+  return autoScheduler;
+}
 
 function refreshPiAgentConfig(configManager: ConfigManager): PiAgentConfig | null {
   piAgentConfig = configManager.loadPiAgentConfig();
@@ -559,112 +687,77 @@ function initializePiDriver(): void {
     mainWindow?.webContents.send('pi:install-progress', progress);
   });
 
-  // 启动时自动检测（异步，不阻塞）
+  // 两段式检测：先本地立即推送，再后台查 npm 远程版本
+  try {
+    const localStatus = piDriver.detectSync();
+    log.info(`[PiDriver] Local detection: installed=${localStatus.installed}, version=${localStatus.localVersion}`);
+    mainWindow?.webContents.send('pi:status-changed', localStatus);
+  } catch (err) {
+    log.warn('[PiDriver] Local detection failed:', err);
+  }
+
   piDriver.detect().then(status => {
-    log.info(`[PiDriver] Detection: installed=${status.installed}, version=${status.localVersion}, latest=${status.latestVersion}, update=${status.updateAvailable}`);
-    // 通知渲染进程状态已更新
+    log.info(`[PiDriver] Full detection: installed=${status.installed}, version=${status.localVersion}, latest=${status.latestVersion}, update=${status.updateAvailable}`);
     mainWindow?.webContents.send('pi:status-changed', status);
   }).catch(err => {
-    log.warn('[PiDriver] Detection failed:', err);
+    log.warn('[PiDriver] Remote detection failed:', err);
   });
 }
 
 // IPC Handlers
 function setupIPC(updaterService: AppUpdaterService): void {
   const sessions = getSessionRepository();
-  void sessions.listSessionSummaries().then((items) => {
-    for (const session of items) {
-      if (session.toolPermissions) sessionToolPermissions.set(session.id, session.toolPermissions);
-    }
-  }).catch((error) => log.error('[Main] session summary hydration failed:', error));
-  // Pi session (long-lived AgentSession)
-  const longHorizonRoot = join(app.getPath('userData'), 'long-horizon');
-  memoryService ??= new MemoryService({ rootDir: longHorizonRoot });
-  taskService ??= new TaskService(memoryService.getDatabase());
-  judgeModelClient ??= new JudgeModelClient({
-    resolveProvider: resolveJudgeProvider,
-    resolveApiKey: resolveJudgeApiKey,
-  });
-  goalService ??= new GoalService({
-    database: memoryService.getDatabase(),
-    legacyStateFile: join(longHorizonRoot, 'goals.json'),
-    send: (channel, _workspaceId, payload) => sendToRenderer(channel, payload),
-    taskService,
-    // Stop-gate trigger (Phase C Task 3): let GoalService read the per-workspace
-    // long-horizon toggle so onTurnEnd can short-circuit when goal evaluation
-    // is disabled. Task 4 will additionally consult goal.evaluateInterval /
-    // goal.maxReact once that type is extended.
-    getLongHorizonSettings: () => normalizeLongHorizonSettings(store.get('settings').longHorizon ?? DEFAULT_LONG_HORIZON_SETTINGS),
-    judgeModelClient,
-    // Inject verdict.reason as a synthetic followUp turn on inconclusive
-    // judge results. Wraps the existing Pi AgentSession.sendUserMessage
-    // (already patched in factory.ts to route `deliverAs: "followUp"` through
-    // the Pi queue when the agent is mid-stream).
-    //
-    // 主聊天路径已迁移到 `agentRegistry` (AgentRuntimeRegistry), 但这里原先
-    // 只查 `piRegistry` (legacy WorkspaceRegistry) → 当 workspace 只有 agent
-    // 会话时 followUp 静默 no-op, 长程目标的 inconclusive 注入失效。
-    // 现在 agent 优先, piRegistry 仅作 fallback, 保证两种 runtime 都能注入。
-    agentSessionLookup: (workspaceId) => {
-      const agent = agentRegistry.findDefaultAgent(workspaceId);
-      if (agent) {
-        try {
-          const ws = agentRegistry.getWorkspaceSession(agent.id);
-          return {
-            followUp: async (message: string) => {
-              await ws.session.sendUserMessage(message, { deliverAs: 'followUp' } as never);
-            },
-          };
-        } catch (err) {
-          log.warn('[Main] GoalService agentSessionLookup: agent registry miss, falling back to piRegistry:', err);
-        }
+  // 延后 hydrate toolPermissions，避免与首屏 IPC 抢主线程
+  setImmediate(() => {
+    void sessions.listSessionSummaries().then((items) => {
+      for (const session of items) {
+        if (session.toolPermissions) sessionToolPermissions.set(session.id, session.toolPermissions);
       }
-      const ws = piRegistry.tryGetWorkspaceSession(workspaceId);
-      if (!ws) return null;
-      return {
-        followUp: async (message: string) => {
-          await ws.session.sendUserMessage(message, { deliverAs: 'followUp' } as never);
-        },
-      };
-    },
-    resolveActiveModel,
-    transcriptLookup: lookupTranscript,
+    }).catch((error) => log.error('[Main] session summary hydration failed:', error));
   });
+
   // Wire the stop-gate hook: every `turn_end` Pi event forwarded by
-  // event-bridge.ts will now trigger GoalService.onTurnEnd, which runs the
-  // judge and either applies the verdict (satisfied/failed), injects a
-  // followUp (inconclusive, within MAX_GOAL_REACT), or fails open.
-  // Fire-and-forget with a catch so a flaky judge never tears down the
-  // session — GoalService.evaluate already fail-opens to inconclusive.
-  //
-  // 去重: 当该 workspace 已有 agent 会话时, agentRegistry 的 onTurnEnd 已经
-  // 触发过 GoalService.onTurnEnd (见 AgentRuntimeRegistry 构造注入), 这里
-  // 再从 piRegistry 触发会造成双 judge / 重复 toast。仅在没有 agent 会话
-  // 的纯 legacy 路径才让 piRegistry 触发。
+  // event-bridge.ts will now trigger GoalService.onTurnEnd (lazy).
+  // 去重: agent 路径已处理时跳过 piRegistry，避免双 judge。
   piRegistry.setOnTurnEnd((workspaceId) => {
-    if (agentRegistry.findDefaultAgent(workspaceId)) return; // agent 路径已处理
-    void goalService?.onTurnEnd(workspaceId).catch((err) => {
+    if (agentRegistry.findDefaultAgent(workspaceId)) return;
+    const longHorizon = normalizeLongHorizonSettings(
+      store.get('settings').longHorizon ?? DEFAULT_LONG_HORIZON_SETTINGS,
+    );
+    if (!longHorizon.enabled || !longHorizon.goal.enabled) return;
+    void getGoalService().onTurnEnd(workspaceId).catch((err) => {
       log.warn('[Main] GoalService.onTurnEnd failed:', err);
     });
   });
-  // Thread GoalService.disposeWorkspace into the registry's dispose path so
-  // react/turn counters don't leak across workspace session recreation.
   piRegistry.setOnDisposeWorkspace((workspaceId) => {
     try {
+      // 仅在已创建时清理，避免 dispose 路径误触发 SQLite 打开
       goalService?.disposeWorkspace(workspaceId);
     } catch (err) {
       log.warn('[Main] GoalService.disposeWorkspace failed:', workspaceId, err);
     }
   });
-  checkpointService ??= new CheckpointService(memoryService);
+
+  // long-horizon 服务通过 getter 懒创建，不在 setupIPC 同步打开 DB
   setupChatIpc({
     registry: piRegistry,
     agentRegistry,
     pendingEdits: piPendingEdits,
-    goalService,
-    memoryService,
-    checkpointService,
-    taskService,
+    get goalService() {
+      return getGoalService();
+    },
+    get memoryService() {
+      return getMemoryService();
+    },
+    get checkpointService() {
+      return getCheckpointService();
+    },
+    get taskService() {
+      return getTaskService();
+    },
+    get markdownMemoryService() {
+      return getMarkdownMemoryService();
+    },
     getSettings: () => store.get('settings'),
     transcriptLookup: lookupTranscript,
     getWorkspace: (id: string) => store.get('workspaces').find((w) => w.id === id),
@@ -683,57 +776,18 @@ function setupIPC(updaterService: AppUpdaterService): void {
 
   setupAgentsIpc(agentRegistry);
 
-  // ── Subagent system (Phase 2 wire-inert-subsystems) ────────────────────
-  //  - markdownMemoryService: FTS5-backed markdown memory search (used by
-  //    dream/distill subagents via spawn-handler's buildSubagentCustomTools).
-  //  - sessionSummaryService: read-only adapter over persisted Session[] —
-  //    lets dream subagents review recent work without DB/file access.
-  //  - setupSubagentIpc: list-types / list-instances / cancel channels.
-  //  - subagentManager.start(): kick off the GC sweep (unref'd timer; won't
-  //    block process exit). Idempotent — safe even if start() is called twice.
-  //  - AutoScheduler: per-tick, scans active workspaces and spawns dream/distill
-  //    subagents when the primary agent is idle, no subagent is in-flight, and
-  //    the configured interval has elapsed since the last run.
-  markdownMemoryService ??= new MarkdownMemoryService({});
-  sessionSummaryService ??= new SessionSummaryService(sessions);
+  // Subagent IPC 先注册；GC / AutoScheduler 延后启动，避免冷启动占主线程
   setupSubagentIpc({ subagentManager });
-  subagentManager.start();
+  setTimeout(() => {
+    try {
+      subagentManager.start();
+      ensureAutoScheduler().start();
+      log.info('[Main] deferred subagent GC + AutoScheduler started');
+    } catch (err) {
+      log.warn('[Main] deferred subagent/AutoScheduler start failed:', err);
+    }
+  }, 5_000);
 
-  const subagentSpawnHandlerDeps: SubagentSpawnHandlerDeps = {
-    subagentManager,
-    agentRegistry,
-    memoryService,
-    markdownMemoryService,
-    sessionSummaryService,
-    // resourceLoader is intentionally omitted — distill's inventory tools
-    // degrade gracefully when undefined (see spawn-handler.ts buildSubagentCustomTools).
-    setLastRunAt: (workspaceId, type, ts) => {
-      const map = store.get('subagentLastRunAt') ?? {};
-      map[`${workspaceId}:${type}`] = ts;
-      store.set('subagentLastRunAt', map);
-    },
-  };
-  autoScheduler ??= new AutoScheduler({
-    subagentManager,
-    getWorkspaces: () => store.get('workspaces'),
-    getAgentForWorkspace: (workspaceId) => agentRegistry.findDefaultAgent(workspaceId),
-    getLongHorizonSettings: (_workspaceId) =>
-      normalizeLongHorizonSettings(store.get('settings').longHorizon ?? DEFAULT_LONG_HORIZON_SETTINGS),
-    spawn: createAutoSchedulerSpawnHandler(
-      subagentSpawnHandlerDeps,
-      (id) => store.get('workspaces').find((w) => w.id === id),
-    ),
-    getLastRunAt: (workspaceId, type: ScheduledSubagentType) => {
-      const map = store.get('subagentLastRunAt') ?? {};
-      return map[`${workspaceId}:${type}`];
-    },
-    setLastRunAt: (workspaceId, type: ScheduledSubagentType, ts: number) => {
-      const map = store.get('subagentLastRunAt') ?? {};
-      map[`${workspaceId}:${type}`] = ts;
-      store.set('subagentLastRunAt', map);
-    },
-  });
-  autoScheduler.start();
   setupConfigIpc(configManager, {
     onManagedModelsChanged: () => {
       refreshPiAgentConfig(configManager);
@@ -900,7 +954,9 @@ function setupIPC(updaterService: AppUpdaterService): void {
   // 当前每个 workspace 只有一个活跃 session,直接用 workspaceId 作为 session_id.
   // TODO: 当 multi-session per workspace 上线后,需要真正的 workspace → session 映射.
   setupTaskIpc({
-    taskRegistry: taskService.getRegistry(),
+    get taskRegistry() {
+      return getTaskService().getRegistry();
+    },
     getWorkspaceSessionId: (workspaceId: string) => workspaceId,
   });
 
@@ -1013,8 +1069,8 @@ app.whenReady().then(() => {
   }
 
   createWindow();
+  // Overlay 按需创建：权限走主窗，仅主窗隐藏且需要浮层时才 ensureWindow
   desktopOverlayWindowManager = new DesktopOverlayWindowManager(() => mainWindow);
-  desktopOverlayWindowManager.ensureWindow();
   mainWindowLifecycle = createMainWindowLifecycleController({
     getMainWindow: () => mainWindow,
     overlay: desktopOverlayWindowManager,

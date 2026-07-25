@@ -991,7 +991,7 @@ describe("ChatView", () => {
     expect(onToggleRightRail).toHaveBeenCalledTimes(1);
   });
 
-  it("uses the input surface instead of the gray main background for the chat canvas and top strip", () => {
+  it("renders the chat canvas and top strip with the unified main background", () => {
     mockedStreamError = null;
 
     render(
@@ -1003,10 +1003,10 @@ describe("ChatView", () => {
     const root = screen.getByTestId("chat-view-root");
     const topStrip = root.firstElementChild as HTMLElement | null;
 
-    expect(root.className).toContain("bg-[var(--mm-bg-input)]");
-    expect(root.className).not.toContain("bg-[var(--mm-bg-main)]");
-    expect(topStrip?.className ?? "").toContain("bg-[var(--mm-bg-input)]");
-    expect(topStrip?.className ?? "").not.toContain("bg-[var(--mm-bg-main)]");
+    expect(root.className).toContain("bg-[var(--mm-bg-main)]");
+    expect(root.className).not.toContain("bg-[var(--mm-bg-input)]");
+    expect(topStrip?.className ?? "").toContain("bg-[var(--mm-bg-main)]");
+    expect(topStrip?.className ?? "").not.toContain("bg-[var(--mm-bg-input)]");
   });
 
   it("renders conversation header with workspace switcher but without permission or session selects", () => {

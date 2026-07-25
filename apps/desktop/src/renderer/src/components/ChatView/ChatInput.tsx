@@ -19,6 +19,7 @@ import { isIpcError, type AgentMode, type PermissionMode, type PiThinkingLevel }
 import { useInputText } from "./hooks/useInputText";
 import { usePrefillConsumer } from "./hooks/usePrefillConsumer";
 import { useInputShortcuts } from "./hooks/useInputShortcuts";
+import { ContextUsageRing } from "./ContextUsageRing";
 
 interface ChatInputProps {
   isConnected: boolean;
@@ -34,6 +35,10 @@ interface ChatInputProps {
   onPrefillConsumed?: () => void;
   focusKey?: number;
   referenceFrame?: boolean;
+  // 上下文占用相关props
+  contextPercent?: number | null;
+  contextTokens?: number | null;
+  contextWindow?: number | null;
 }
 
 const PERMISSION_OPTIONS: Array<{ value: PermissionMode; labelKey: string; descKey: string }> = [
@@ -59,8 +64,8 @@ const THINKING_OPTIONS = [
 
 type ThinkingLevel = PiThinkingLevel;
 
-const COMPOSER_MIN_HEIGHT = 95;
-const COMPOSER_MAX_HEIGHT = 240;
+const COMPOSER_MIN_HEIGHT = 108;
+const COMPOSER_MAX_HEIGHT = 280;
 
 /** 单张粘贴图片的大小上限 (5MB). 超过拒绝, 避免 dataUrl 膨胀 + vision API 超载. */
 const MAX_PASTE_BYTES = 5 * 1024 * 1024;
@@ -178,6 +183,9 @@ export function ChatInput({
   onPrefillConsumed,
   focusKey,
   referenceFrame = false,
+  contextPercent,
+  contextTokens,
+  contextWindow,
 }: ChatInputProps): React.JSX.Element {
   const { textareaRef, inputValue, setInputValue } = useInputText();
   const shellRef = useRef<HTMLDivElement>(null);
@@ -585,7 +593,7 @@ export function ChatInput({
   const commitComposerHeight = useCallback((height: number) => {
     const next = Math.max(COMPOSER_MIN_HEIGHT, Math.min(COMPOSER_MAX_HEIGHT, Math.round(height)));
     setComposerHeight(next);
-    document.documentElement.style.setProperty("--pi-global-composer-height", `${next + 8}px`);
+    document.documentElement.style.setProperty("--pi-global-composer-height", `${next + 16}px`);
     window.dispatchEvent(new CustomEvent("pi:composer-height-change", { detail: { height: next } }));
   }, []);
 
@@ -607,6 +615,7 @@ export function ChatInput({
     const handlePointerMove = (event: PointerEvent): void => {
       const state = resizeStateRef.current;
       if (!state) return;
+      // 顶部手柄：向上拖增高
       commitComposerHeight(state.startHeight + (state.startY - event.clientY));
     };
     const handlePointerUp = (): void => {
@@ -757,7 +766,7 @@ export function ChatInput({
         <button
           type="button"
           className={referenceFrame
-            ? "flex h-6 items-center gap-1 rounded-[4px] px-1.5 text-[11px] text-[var(--mm-text-secondary)] hover:bg-[var(--mm-bg-hover)]"
+            ? "flex h-8 items-center gap-1.5 rounded-[8px] border border-[var(--mm-border)] bg-[var(--mm-bg-control)] px-2.5 text-[12px] text-[var(--mm-text-secondary)] transition-colors hover:bg-[var(--mm-bg-hover)]"
             : "flex h-[22px] items-center gap-1 rounded-[4px] border border-transparent px-1.5 text-[10px] text-[var(--mm-text-secondary)] transition-[background-color,border-color,color,opacity,box-shadow,transform] hover:border-[var(--mm-border)] hover:bg-[var(--mm-bg-sidebar)] focus-visible:!outline-none focus-visible:!shadow-none"}
           aria-label={t("chatInput.permissionAria", { label: currentPermissionLabel })}
           data-testid="chat-input-permission-trigger"
@@ -842,11 +851,14 @@ export function ChatInput({
 
   // TODO: extract sub-components (InputAttachments, InputMentionPopover, InputCommandPopover, InputToolbar)
   return (
-    <div className={`${referenceFrame ? "pointer-events-auto w-full px-2 pb-2 pt-0" : "w-full px-3 pb-6 pt-1"} bg-transparent`}>
+    <div className={`${referenceFrame ? "pointer-events-auto w-full px-3 pb-3 pt-1" : "w-full px-3 pb-6 pt-1"} bg-transparent`}>
       <div
         ref={shellRef}
         data-testid="chat-input-shell"
-        className={`${referenceFrame ? "mx-0 flex w-full max-w-none flex-col" : "mx-auto max-w-[770px]"} relative overflow-visible rounded-[7px] border border-[var(--mm-border)] bg-transparent shadow-none transition-[border-color,box-shadow] focus-within:border-[var(--mm-border-strong)]`}
+        className={`${referenceFrame
+          ? "mx-auto flex w-full max-w-[770px] flex-col rounded-[12px] border border-[var(--mm-border)] bg-[var(--mm-bg-main)] shadow-[0_8px_28px_rgba(20,20,18,0.08),0_1px_3px_rgba(20,20,18,0.04)]"
+          : "mx-auto max-w-[770px] rounded-[7px] border border-[var(--mm-border)] bg-transparent shadow-none"
+        } relative overflow-visible transition-[border-color,box-shadow] focus-within:border-[var(--mm-border-strong)] focus-within:shadow-[0_10px_32px_rgba(20,20,18,0.10),0_2px_6px_rgba(20,20,18,0.05)]`}
         style={referenceFrame ? { height: `${composerHeight}px` } : undefined}
       >
         {referenceFrame ? (
@@ -866,7 +878,7 @@ export function ChatInput({
             role="status"
             aria-label="任务运行中提醒"
             aria-live="polite"
-            className="pi-motion-running-strip absolute bottom-full left-0 right-0 z-20 mb-1 flex items-center gap-2 rounded-[7px] border border-[var(--mm-border)] bg-[var(--mm-bg-sidebar)] px-3 py-1.5 text-[11px] shadow-[0_8px_24px_rgba(15,23,42,0.12)]"
+            className="pi-motion-running-strip absolute bottom-full left-0 right-0 z-20 mb-2 flex items-center gap-2 rounded-[12px] border border-[var(--mm-border)] bg-[var(--mm-bg-input)] px-3 py-1.5 text-[12px] shadow-[0_8px_24px_rgba(15,23,42,0.12)]"
             data-motion="running-strip"
           >
             <div className="flex min-w-0 items-center gap-2 text-[var(--mm-text-secondary)]">
@@ -913,7 +925,7 @@ export function ChatInput({
 
         {/* 输入框 + 发送按钮 + @mention 弹窗 */}
         <div
-          className={`relative z-0 flex gap-2 px-3 ${referenceFrame ? "min-h-0 flex-1 pb-0 pt-3" : "pb-1.5 pt-3"}`}
+          className={`relative z-0 flex gap-2 px-3.5 ${referenceFrame ? "min-h-0 flex-1 pb-1 pt-4" : "pb-1.5 pt-3"}`}
           data-testid={referenceFrame ? "chat-input-reference-body" : undefined}
         >
           <div className="flex-1 relative">
@@ -945,10 +957,10 @@ export function ChatInput({
               onKeyUp={handleSelect}
               onKeyDown={handleKeyDown}
               placeholder={inputPlaceholder}
-              className="min-h-[38px] w-full resize-none border-0 bg-transparent px-0 py-0 text-sm leading-5 text-[var(--mm-text-primary)] placeholder:text-[var(--mm-text-tertiary)] focus:outline-none focus-visible:!outline-none focus-visible:!shadow-none disabled:opacity-50"
+              className="min-h-[40px] w-full resize-none border-0 bg-transparent px-0 py-0 text-[14px] leading-6 text-[var(--mm-text-primary)] placeholder:text-[var(--mm-text-tertiary)] focus:outline-none focus-visible:!outline-none focus-visible:!shadow-none disabled:opacity-50"
               rows={1}
               disabled={!isConnected}
-              aria-label={t("chatInput.send")}
+              aria-label={t("chatInput.placeholder.ready", { defaultValue: "消息输入" })}
             />
             {/* @mention 候选弹窗 */}
             {activeMention && candidates.length > 0 && (
@@ -1089,25 +1101,39 @@ export function ChatInput({
           </div>
         )}
 
-        {/* 控制栏 */}
+        {/* 控制栏 — 参考CodeBuddy设计：左动作 / 右参数+发送；Build·授权·思考常驻 */}
         {referenceFrame ? (
-          <div className="relative z-20 flex h-[34px] shrink-0 items-center justify-between px-3 pb-2 pt-0" data-testid="chat-input-reference-controls">
-            <div className="flex items-center gap-3 text-[var(--mm-text-secondary)]">
-              <button type="button" onClick={() => void handlePickFiles()} className="flex h-6 w-6 items-center justify-center rounded-[3px] hover:bg-[var(--mm-bg-hover)]" aria-label={t("chatInput.addFileOrImage")}>
+          <div className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-2 border-t border-[var(--mm-border)] px-3.5 pb-2.5 pt-2" data-testid="chat-input-reference-controls">
+            <div className="flex min-w-0 items-center gap-1.5 text-[var(--mm-text-secondary)]">
+              <button
+                type="button"
+                onClick={() => void handlePickFiles()}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-transparent text-[var(--mm-text-secondary)] transition-colors hover:border-[var(--mm-border)] hover:bg-[var(--mm-bg-hover)]"
+                aria-label={t("chatInput.addFileOrImage")}
+              >
                 <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d="m21 12-8.5 8.5a5 5 0 0 1-7-7L14 5a3 3 0 1 1 4 4L8.5 18.5a1.5 1.5 0 1 1-2-2L15 8" />
                 </svg>
               </button>
-              <button type="button" onClick={openSlashCommands} className="flex h-6 w-6 items-center justify-center rounded-[3px] hover:bg-[var(--mm-bg-hover)]" aria-label={t("chatInput.openSlashCommands")}>
+              <button
+                type="button"
+                onClick={openSlashCommands}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-transparent text-[var(--mm-text-secondary)] transition-colors hover:border-[var(--mm-border)] hover:bg-[var(--mm-bg-hover)]"
+                aria-label={t("chatInput.openSlashCommands")}
+              >
                 <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="m8 9-4 3 4 3m8-6 4 3-4 3M14 5l-4 14" />
                 </svg>
               </button>
               <Popover
                 align="start"
-                contentClassName="w-[246px] rounded-[10px] border border-[var(--mm-border)] bg-[var(--mm-bg-popover)] p-1.5"
+                contentClassName="w-[246px] rounded-[12px] border border-[var(--mm-border)] bg-[var(--mm-bg-popover)] p-1.5"
                 trigger={
-                  <button type="button" className="flex h-6 items-center rounded-[4px] px-1.5 text-[11px] hover:bg-[var(--mm-bg-hover)]" aria-label={t("chatInput.agentMode.aria")}>
+                  <button
+                    type="button"
+                    className="flex h-8 items-center rounded-[8px] border border-[var(--mm-border)] bg-[var(--mm-bg-control)] px-2.5 text-[12px] transition-colors hover:bg-[var(--mm-bg-hover)]"
+                    aria-label={t("chatInput.agentMode.aria")}
+                  >
                     <span className="font-medium text-[var(--mm-text-primary)]">
                       {agentModeOptions.find((mode) => mode.value === currentAgentMode)?.label ?? "Build"}
                     </span>
@@ -1126,14 +1152,14 @@ export function ChatInput({
                           handleAgentModeSelect(mode.value);
                           close();
                         }}
-                        className={`flex w-full items-start gap-2 rounded-[7px] px-2 py-2 text-left hover:bg-[var(--mm-bg-hover)] ${
+                        className={`flex w-full items-start gap-2 rounded-[8px] px-2 py-2 text-left hover:bg-[var(--mm-bg-hover)] ${
                           currentAgentMode === mode.value ? "bg-[var(--mm-bg-popover-selected)]" : ""
                         }`}
                       >
                         <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${currentAgentMode === mode.value ? "bg-[var(--mm-accent-blue)]" : "bg-[var(--mm-text-tertiary)]"}`} aria-hidden />
                         <span className="min-w-0">
                           <span className="block text-[12px] font-medium text-[var(--mm-text-primary)]">{mode.label}</span>
-                          <span className="block text-[10px] leading-4 text-[var(--mm-text-secondary)]">{mode.desc}</span>
+                          <span className="block text-[11px] leading-4 text-[var(--mm-text-secondary)]">{mode.desc}</span>
                         </span>
                       </button>
                     ))}
@@ -1142,25 +1168,25 @@ export function ChatInput({
               </Popover>
               {permissionPopover}
             </div>
-            <div className="flex items-center gap-2">
-              <div className="flex h-7 overflow-hidden rounded-[5px] border border-[var(--mm-border)] bg-[var(--mm-bg-control)]">
+            <div className="flex min-w-0 shrink-0 items-center gap-1.5">
               <Popover
                 align="end"
-                contentClassName="min-w-[240px]"
+                contentClassName="min-w-[240px] rounded-[12px]"
                 trigger={
                   <button
                     type="button"
-                    className="flex h-full w-[190px] items-center justify-center gap-1.5 px-2 text-center text-[10px] leading-none text-[var(--mm-text-secondary)] transition-colors hover:bg-[var(--mm-bg-hover)] focus-visible:!outline-none focus-visible:!shadow-none"
+                    className="flex h-8 max-w-[200px] items-center gap-1.5 rounded-[8px] border border-[var(--mm-border)] bg-[var(--mm-bg-control)] px-2.5 text-left text-[12px] leading-none text-[var(--mm-text-secondary)] transition-colors hover:bg-[var(--mm-bg-hover)] focus-visible:!outline-none focus-visible:!shadow-none"
                     aria-label={t("chatInput.model.current", { model: currentModelLabel })}
+                    title={currentModelLabel}
                   >
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--mm-accent-blue)]" aria-hidden />
-                    <span className="relative -top-[1.5px] whitespace-nowrap">{currentModelLabel}</span>
+                    <span className="min-w-0 truncate whitespace-nowrap">{currentModelLabel}</span>
                   </button>
                 }
               >
                 {(close) => (
                   <div className="py-1">
-                    <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-[var(--mm-text-tertiary)]">{t("chatInput.model.select")}</div>
+                    <div className="px-3 py-1.5 text-[11px] uppercase tracking-wider text-[var(--mm-text-tertiary)]">{t("chatInput.model.select")}</div>
                     {piModels && piModels.length > 0 ? (
                       piModels.map((m) => {
                         const isSelected = settings.provider === m.provider && settings.model === m.id;
@@ -1179,7 +1205,7 @@ export function ChatInput({
                           >
                             <span
                               className={`mt-0.5 inline-block h-3 w-3 flex-shrink-0 rounded-full border-2 ${
-                                isSelected ? "border-[var(--mm-bg-active)] bg-[var(--mm-bg-active)]" : "border-[var(--color-border)]"
+                                isSelected ? "border-[var(--mm-bg-active)] bg-[var(--mm-bg-active)]" : "border-[var(--mm-border)]"
                               }`}
                               aria-hidden
                             />
@@ -1200,11 +1226,11 @@ export function ChatInput({
               </Popover>
               <Popover
                 align="end"
-                contentClassName="w-[180px] rounded-[10px] border border-[var(--mm-border)] bg-[var(--mm-bg-popover)] p-1.5"
+                contentClassName="w-[180px] rounded-[12px] border border-[var(--mm-border)] bg-[var(--mm-bg-popover)] p-1.5"
                 trigger={
                   <button
                     type="button"
-                    className="flex h-full items-center border-l border-[var(--mm-border)] px-2 text-[10px] leading-none text-[var(--mm-text-secondary)] hover:bg-[var(--mm-bg-hover)] focus-visible:!outline-none focus-visible:!shadow-none"
+                    className="flex h-8 items-center rounded-[8px] border border-[var(--mm-border)] bg-[var(--mm-bg-control)] px-2.5 text-[12px] leading-none text-[var(--mm-text-secondary)] transition-colors hover:bg-[var(--mm-bg-hover)] focus-visible:!outline-none focus-visible:!shadow-none"
                     aria-label={t("chatInput.thinking.aria", { label: currentThinkingLabel })}
                   >
                     <span className="font-medium text-[var(--mm-text-primary)]">{currentThinkingLabel}</span>
@@ -1213,7 +1239,7 @@ export function ChatInput({
               >
                 {(close) => (
                   <div role="menu" aria-label={t("chatInput.thinking.menu")}>
-                    <div className="px-2 py-1 text-[10px] text-[var(--mm-text-tertiary)]">{t("chatInput.thinking.heading")}</div>
+                    <div className="px-2 py-1 text-[11px] text-[var(--mm-text-tertiary)]">{t("chatInput.thinking.heading")}</div>
                     {thinkingOptions.map((option) => (
                       <button
                         key={option.value}
@@ -1226,7 +1252,7 @@ export function ChatInput({
                           handleThinkingSelect(option.value);
                           close();
                         }}
-                        className={`flex h-8 w-full items-center justify-between rounded-[7px] px-2 text-left text-[12px] hover:bg-[var(--mm-bg-hover)] ${
+                        className={`flex h-8 w-full items-center justify-between rounded-[8px] px-2 text-left text-[12px] hover:bg-[var(--mm-bg-hover)] ${
                           currentThinking === option.value ? "bg-[var(--mm-bg-popover-selected)] text-[var(--mm-text-primary)]" : "text-[var(--mm-text-secondary)]"
                         }`}
                       >
@@ -1241,15 +1267,22 @@ export function ChatInput({
                   </div>
                 )}
               </Popover>
-              </div>
+              {/* 上下文占用圆环 */}
+              <ContextUsageRing
+                percent={contextPercent}
+                tokens={contextTokens}
+                window={contextWindow}
+                size={16}
+                className="ml-1"
+              />
               <button
                 type="button"
                 onClick={handlePrimaryAction}
                 disabled={primaryActionDisabled}
-                className={`flex h-[32px] items-center justify-center rounded-[5px] shadow-[0_1px_2px_rgba(10,35,80,0.14)] transition-opacity ${
+                className={`flex h-8 shrink-0 items-center justify-center rounded-[8px] transition-opacity ${
                   showStopAction
-                    ? "w-[32px] bg-[var(--mm-bg-active)] text-[var(--mm-text-on-active)] hover:opacity-90"
-                    : "w-[51px] bg-[var(--mm-accent-blue)] text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
+                    ? "w-8 bg-[var(--mm-bg-active)] text-[var(--mm-text-on-active)] hover:opacity-90"
+                    : "w-8 bg-[var(--mm-accent-blue)] text-white shadow-[0_1px_2px_rgba(10,35,80,0.14)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-35"
                 }`}
                 aria-label={primaryActionAriaLabel}
                 title={primaryActionLabel}
@@ -1259,7 +1292,7 @@ export function ChatInput({
                     <rect x="6.5" y="6.5" width="11" height="11" rx="1.5" />
                   </svg>
                 ) : (
-                  <svg className="h-5 w-5 -rotate-12" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M3 11.7 21 3.8 13.1 21l-2.3-7.1L3 11.7Zm8.7 1.1 1.2 3.7 4-8.7-8.6 3.8 3.4 1.2Z" />
                   </svg>
                 )}

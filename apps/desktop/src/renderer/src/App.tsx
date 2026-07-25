@@ -8,7 +8,7 @@
 //          UI 一概不动,只把链路接通
 // v1.0.16: 删 task-store(死代码) + CommandPalette 3 callback 真接通
 
-import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
@@ -17,22 +17,15 @@ import { MotionPanelLayer } from "./components/common/MotionPanelLayer";
 import { PersistenceBanner } from "./components/PersistenceBanner/PersistenceBanner";
 import { ToastContainer } from "./components/Toast/ToastContainer";
 import { WorkspaceNoticeBanner, emitWorkspaceNotice } from "./components/WorkspaceNoticeBanner/WorkspaceNoticeBanner";
-import { CommandPalette } from "./components/CommandPalette/CommandPalette";
-import { ShortcutsCheatsheet } from "./components/ShortcutsCheatsheet/ShortcutsCheatsheet";
-import { SkillsPanel } from "./components/SkillsPanel/SkillsPanel";
-import { ApprovalPanel } from "./components/ApprovalPanel/ApprovalPanel";
-import { Onboarding } from "./components/Onboarding/Onboarding";
 import { ChatView } from "./components/ChatView/ChatView";
 import { PermissionRequestStack } from "./components/ChatView/PermissionRequestStack";
-import { RunPanel, type RunView } from "./components/RunPanel/RunPanel";
-import { SearchHistory } from "./components/SearchHistory/SearchHistory";
-import { SessionCenter } from "./components/SessionCenter/SessionCenter";
+import type { RunView } from "./components/RunPanel/RunPanel";
 import { TopTabBar } from "./components/TopTabBar/TopTabBar";
-import { WorkbenchPanel, type WorkbenchView } from "./components/Workbench/WorkbenchPanel";
+import { type WorkbenchView } from "./components/Workbench/WorkbenchPanel";
 import {
     MiniMaxCodeLayout,
     MiniMaxCodeSidebar,
-    RightRail,
+    WorkbenchRail,
 } from "./components/MiniMaxCode";
 import { useWorkspaceStore } from "./stores/workspace-store";
 import { useSettingsStore } from "./stores/settings-store";
@@ -55,7 +48,36 @@ import { isIpcError, type DeferredEdit, type SettingsWindowTab } from "@shared";
 import { applyTheme, watchSystemTheme, type Theme } from "./utils/theme";
 import { addToast } from "./stores/toast-store";
 
-type MainPanel = "chat" | "run" | "workbench" | "skills" | "history";
+// 次要面板 / 浮层按需加载，降低首屏 JS 解析成本
+const CommandPalette = lazy(() =>
+    import("./components/CommandPalette/CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
+const ShortcutsCheatsheet = lazy(() =>
+    import("./components/ShortcutsCheatsheet/ShortcutsCheatsheet").then((m) => ({ default: m.ShortcutsCheatsheet })),
+);
+const SkillsPanel = lazy(() =>
+    import("./components/SkillsPanel/SkillsPanel").then((m) => ({ default: m.SkillsPanel })),
+);
+const ApprovalPanel = lazy(() =>
+    import("./components/ApprovalPanel/ApprovalPanel").then((m) => ({ default: m.ApprovalPanel })),
+);
+const Onboarding = lazy(() =>
+    import("./components/Onboarding/Onboarding").then((m) => ({ default: m.Onboarding })),
+);
+const RunPanel = lazy(() =>
+    import("./components/RunPanel/RunPanel").then((m) => ({ default: m.RunPanel })),
+);
+const SearchHistory = lazy(() =>
+    import("./components/SearchHistory/SearchHistory").then((m) => ({ default: m.SearchHistory })),
+);
+const SessionCenter = lazy(() =>
+    import("./components/SessionCenter/SessionCenter").then((m) => ({ default: m.SessionCenter })),
+);
+
+/** 远程 Pi 版本轮询间隔：本地状态走 checkStatus，远程更新不必高频 npm show */
+const PI_REMOTE_STATUS_INTERVAL_MS = 5 * 60_000;
+
+type MainPanel = "chat" | "run" | "skills" | "history";
 
 /**
  * Canonical section identifiers for the center panel router.
@@ -69,7 +91,7 @@ type MainPanel = "chat" | "run" | "workbench" | "skills" | "history";
  * "settings" and "search" are intercepted by routeSection() and do not become
  * persistent center-panel sections.
  */
-type SectionId = "chat" | "run" | "workbench" | "extensions" | "new-task" | "history";
+type SectionId = "chat" | "run" | "extensions" | "new-task" | "history";
 
 /**
  * Input type for routeSection() — covers all values that can arrive from
@@ -84,7 +106,7 @@ type FileWorkspaceTarget = { path: string; mode?: "edit" | "diff"; nonce: number
 /** Validate that an unknown section string from a DOM event is a valid SectionId. */
 function isValidSectionId(value: string): value is SectionId {
     switch (value) {
-        case "chat": case "run": case "workbench":
+        case "chat": case "run":
             case "extensions": case "new-task": case "history":
             return true;
         default:
@@ -96,7 +118,11 @@ const LEFT_SIDEBAR_WIDTH_KEY = "pi-desktop-left-sidebar-width";
 const DEFAULT_LEFT_SIDEBAR_WIDTH = 190;
 const MIN_LEFT_SIDEBAR_WIDTH = 160;
 const MAX_LEFT_SIDEBAR_WIDTH = 320;
-const RIGHT_RAIL_AUTO_OPEN_MIN_WIDTH = 960;
+
+const RIGHT_RAIL_WIDTH_KEY = "pi-desktop-right-rail-width";
+const DEFAULT_RIGHT_RAIL_WIDTH = 480;
+const MIN_RIGHT_RAIL_WIDTH = 360;
+const MAX_RIGHT_RAIL_WIDTH = 800;
 
 function clampLeftSidebarWidth(width: number): number {
     return Math.max(MIN_LEFT_SIDEBAR_WIDTH, Math.min(MAX_LEFT_SIDEBAR_WIDTH, Math.round(width)));
@@ -109,10 +135,20 @@ function readStoredLeftSidebarWidth(): number {
     return Number.isFinite(parsed) ? clampLeftSidebarWidth(parsed) : DEFAULT_LEFT_SIDEBAR_WIDTH;
 }
 
+function clampRightRailWidth(width: number): number {
+    return Math.max(MIN_RIGHT_RAIL_WIDTH, Math.min(MAX_RIGHT_RAIL_WIDTH, Math.round(width)));
+}
+
+function readStoredRightRailWidth(): number {
+    if (typeof window === "undefined") return DEFAULT_RIGHT_RAIL_WIDTH;
+    const raw = window.localStorage?.getItem(RIGHT_RAIL_WIDTH_KEY);
+    const parsed = raw ? Number(raw) : DEFAULT_RIGHT_RAIL_WIDTH;
+    return Number.isFinite(parsed) ? clampRightRailWidth(parsed) : DEFAULT_RIGHT_RAIL_WIDTH;
+}
+
 function panelForSection(section: SectionId): MainPanel {
     switch (section) {
         case "run": return "run";
-        case "workbench": return "workbench";
         case "extensions": return "skills";
         case "chat": return "chat";
         case "new-task": return "chat";
@@ -167,19 +203,17 @@ function AppShell(): React.ReactElement {
     const { t } = useTranslation();
     const [activeSection, setActiveSection] = useState<SectionId>("chat");
     const [runView, setRunView] = useState<RunView>("tasks");
-    const [workbenchView, setWorkbenchView] = useState<WorkbenchView>("files");
     const [paletteOpen, setPaletteOpen] = useState(false);
     const [showCheatsheet, setShowCheatsheet] = useState(false);
     const [showOnboarding, setShowOnboarding] = useState(false);
     const [showSearchHistory, setShowSearchHistory] = useState(false);
     const [leftCollapsed, setLeftCollapsed] = useState(false);
     const [leftSidebarWidth, setLeftSidebarWidthState] = useState(readStoredLeftSidebarWidth);
-    const [workspaceHasRoomForRightRail, setWorkspaceHasRoomForRightRail] = useState(false);
+    const [rightRailWidth, setRightRailWidthState] = useState(readStoredRightRailWidth);
     const [terminalCommandTarget, setTerminalCommandTarget] = useState<TerminalCommandTarget | null>(null);
     const [fileWorkspaceTarget, setFileWorkspaceTarget] = useState<FileWorkspaceTarget | null>(null);
     const [searchTarget, setSearchTarget] = useState<{ sessionId: string; messageId: string } | null>(null);
     const currentSessionId = useSessionStore((s) => s.currentSessionId);
-    const sessionsLoading = useSessionStore((s) => s.sessionsLoading);
     const currentSession = useSessionStore((s) =>
         s.currentSessionId
             ? s.sessions.find((session) => session.id === s.currentSessionId) ?? null
@@ -190,9 +224,16 @@ function AppShell(): React.ReactElement {
     const workspacesLoaded = useWorkspaceStore((state) => state.loaded);
     const workspaceError = useWorkspaceStore((state) => state.lastError);
     const clearWorkspaceError = useWorkspaceStore((state) => state.clearError);
-    const { loadPiConfig, settings, rightRailCollapsed, sidebarGroupMode } = useSettingsStore();
+    const { loadPiConfig, settings, rightRailCollapsed, rightRailActiveTab, sidebarGroupMode } = useSettingsStore();
     const { setSidebarGroupMode } = useSettingsStore();
-    const { status, loading: piStatusLoading, refreshStatus } = usePiStatusStore();
+    const {
+        status,
+        loading: piStatusLoading,
+        checkStatus,
+        refreshStatus,
+        setupListeners: setupPiStatusListeners,
+        cleanupListeners: cleanupPiStatusListeners,
+    } = usePiStatusStore();
     const updaterState = useUpdaterStore((state) => state.state);
     const setupUpdaterListeners = useUpdaterStore((state) => state.setupListeners);
     const cleanupUpdaterListeners = useUpdaterStore((state) => state.cleanupListeners);
@@ -204,12 +245,8 @@ function AppShell(): React.ReactElement {
     const agents = useAgentStore((s) => s.agents);
     const currentAgentId = useAgentStore((s) => s.currentAgentId);
     const messagesByAgent = useAgentStore((s) => s.messagesByAgent);
-    const agentsInitialized = useAgentStore((s) => s.initialized);
-    const createAgent = useAgentStore((s) => s.createAgent);
     const pendingPermissions = usePermissionStore((s) => s.pending);
     const currentWorkspace = getCurrentWorkspace();
-    const pendingDefaultAgentWorkspaces = useRef<Set<string>>(new Set());
-    const pendingSessionAgentSessions = useRef<Set<string>>(new Set());
     const rightRailManualPreferenceRef = useRef<"open" | "collapsed" | null>(null);
     const updaterSetupRef = useRef(setupUpdaterListeners);
     const updaterCleanupRef = useRef(cleanupUpdaterListeners);
@@ -236,18 +273,6 @@ function AppShell(): React.ReactElement {
         });
     }, [activePanel]);
 
-    useEffect(() => {
-        if (typeof window.requestIdleCallback !== "function") return;
-        const idleId = window.requestIdleCallback(() => {
-            setVisitedPanels((current) => {
-                if (current.has("run")) return current;
-                const next = new Set(current);
-                next.add("run");
-                return next;
-            });
-        }, { timeout: 1_200 });
-        return () => window.cancelIdleCallback(idleId);
-    }, []);
     const setLeftSidebarWidth = useCallback((width: number): void => {
         const next = clampLeftSidebarWidth(width);
         setLeftSidebarWidthState(next);
@@ -257,11 +282,26 @@ function AppShell(): React.ReactElement {
             // Ignore unavailable localStorage in restricted renderer contexts.
         }
     }, []);
+    const setRightRailWidth = useCallback((width: number): void => {
+        const next = clampRightRailWidth(width);
+        setRightRailWidthState(next);
+        try {
+            window.localStorage?.setItem(RIGHT_RAIL_WIDTH_KEY, String(next));
+        } catch {
+            // Ignore unavailable localStorage in restricted renderer contexts.
+        }
+    }, []);
     const handleToggleRightRail = useCallback((): void => {
         const nextCollapsed = !rightRailCollapsed;
         rightRailManualPreferenceRef.current = nextCollapsed ? "collapsed" : "open";
         useSettingsStore.setState({ rightRailCollapsed: nextCollapsed });
     }, [rightRailCollapsed]);
+
+    const openWorkbenchInRail = useCallback((view: WorkbenchView): void => {
+        useSettingsStore.setState({ rightRailCollapsed: false, rightRailActiveTab: view });
+        rightRailManualPreferenceRef.current = "open";
+        setActiveSection((prev) => (prev === "chat" || prev === "new-task" ? prev : "chat"));
+    }, []);
 
     // settings-store: 注册 settings:changed / pi-config:changed 监听器 + 拉取初始 settings.
     // mount-only — init() idempotent, dispose() 卸载监听器 (HMR / StrictMode safe)
@@ -299,34 +339,7 @@ function AppShell(): React.ReactElement {
         }
     }, [updaterState, t]);
 
-    useEffect(() => {
-        if (!currentWorkspace || !agentsInitialized || sessionsLoading) return;
-        if (currentSession?.workspaceId === currentWorkspace.id) return;
-        if (agents.some((agent) => agent.workspaceId === currentWorkspace.id)) return;
-        if (pendingDefaultAgentWorkspaces.current.has(currentWorkspace.id)) return;
-
-        pendingDefaultAgentWorkspaces.current.add(currentWorkspace.id);
-        void createAgent(currentWorkspace.id, `${currentWorkspace.name} Agent`).finally(() => {
-            pendingDefaultAgentWorkspaces.current.delete(currentWorkspace.id);
-        });
-    }, [agents, agentsInitialized, createAgent, currentSession?.workspaceId, currentWorkspace, sessionsLoading]);
-
-    useEffect(() => {
-        if (!currentWorkspace || !currentSession || !agentsInitialized || sessionsLoading) return;
-        if (currentSession.workspaceId !== currentWorkspace.id || currentSession.readOnly) return;
-        if (agents.some((agent) => agent.workspaceId === currentWorkspace.id && agent.sessionId === currentSession.id)) return;
-        if (pendingSessionAgentSessions.current.has(currentSession.id)) return;
-
-        pendingSessionAgentSessions.current.add(currentSession.id);
-        void createAgent(
-            currentWorkspace.id,
-            `${currentSession.title || t("app.untitledSession")} Agent`,
-            undefined,
-            currentSession.id,
-        ).finally(() => {
-            pendingSessionAgentSessions.current.delete(currentSession.id);
-        });
-    }, [agents, agentsInitialized, createAgent, currentSession, currentWorkspace, sessionsLoading, t]);
+    // Agent 延迟到用户真正发消息 / ChatView.handleSend 时再 create，避免首进卡顿。
 
     useEffect(() => {
         if (!currentWorkspace) return;
@@ -371,39 +384,8 @@ function AppShell(): React.ReactElement {
         void refreshRuntimeFeatureState();
     }, [refreshRuntimeFeatureState, settings.longHorizon]);
 
-    useEffect(() => {
-        const measure = (): void => {
-            const body = document.querySelector<HTMLElement>('[data-mmcode-region="body"]');
-            const bodyWidth = body?.getBoundingClientRect().width ?? window.innerWidth;
-            const availableCenterWidth = bodyWidth - (leftCollapsed ? 0 : leftSidebarWidth);
-            setWorkspaceHasRoomForRightRail(activePanel === "chat" && availableCenterWidth >= RIGHT_RAIL_AUTO_OPEN_MIN_WIDTH);
-        };
-        measure();
-        window.addEventListener("resize", measure);
-        const body = document.querySelector<HTMLElement>('[data-mmcode-region="body"]');
-        const ResizeObserverCtor = typeof ResizeObserver !== "undefined" ? ResizeObserver : null;
-        const observer = body && ResizeObserverCtor ? new ResizeObserverCtor(measure) : null;
-        observer?.observe(body!);
-        return () => {
-            window.removeEventListener("resize", measure);
-            observer?.disconnect();
-        };
-    }, [activePanel, leftCollapsed, leftSidebarWidth]);
-
-    useEffect(() => {
-        if (activePanel !== "chat") return;
-        if (!workspaceHasRoomForRightRail) {
-            if (rightRailManualPreferenceRef.current !== "open" && !rightRailCollapsed) {
-                useSettingsStore.setState({ rightRailCollapsed: true });
-            }
-            return;
-        }
-        if (rightRailManualPreferenceRef.current !== "collapsed" && rightRailCollapsed) {
-            useSettingsStore.setState({ rightRailCollapsed: false });
-        }
-    }, [activePanel, rightRailCollapsed, workspaceHasRoomForRightRail]);
-
     // v2.0: 自动右栏 — 首条消息到达时展开, 之后由用户控制
+    // (基于宽度的自动折叠/展开已移除: 工作台是用户主动操作目标, 自动折叠会打断工作流)
     const prevMessageCountRef = useRef(0);
     const currentWorkspaceAgent = useMemo(
         () => currentWorkspace
@@ -441,11 +423,11 @@ function AppShell(): React.ReactElement {
         const hadMessages = prevMessageCountRef.current > 0;
         prevMessageCountRef.current = count;
         if (count > 0 && !hadMessages) {
-            if (workspaceHasRoomForRightRail && rightRailManualPreferenceRef.current !== "collapsed") {
-                useSettingsStore.setState({ rightRailCollapsed: false });
+            if (rightRailManualPreferenceRef.current !== "collapsed") {
+                useSettingsStore.setState({ rightRailCollapsed: false, rightRailActiveTab: "context" });
             }
         }
-    }, [currentAgentMessageCount, currentSession?.messages?.length, workspaceHasRoomForRightRail]);
+    }, [currentAgentMessageCount, currentSession?.messages?.length]);
 
     useEffect(() => {
         if (activeSection === "new-task" && currentSession) {
@@ -475,12 +457,21 @@ function AppShell(): React.ReactElement {
             ? "online"
             : "offline";
 
-    // 启动时拉 Pi 状态
+    // 启动：先本地 detectSync（checkStatus），远程版本低频刷新；并监听主进程推送
     useEffect(() => {
-        void refreshStatus();
-        const id = setInterval(() => void refreshStatus(), 30000);
-        return () => clearInterval(id);
-    }, [refreshStatus]);
+        setupPiStatusListeners();
+        void checkStatus();
+        // 首次空闲后再查远程版本，避免与首屏抢主进程
+        const remoteTimer = window.setTimeout(() => {
+            void refreshStatus();
+        }, 3_000);
+        const id = window.setInterval(() => void refreshStatus(), PI_REMOTE_STATUS_INTERVAL_MS);
+        return () => {
+            window.clearTimeout(remoteTimer);
+            window.clearInterval(id);
+            cleanupPiStatusListeners();
+        };
+    }, [checkStatus, cleanupPiStatusListeners, refreshStatus, setupPiStatusListeners]);
 
     // mount-only: 把 store action 引用存到 ref, 避免 deps 数组污染
     const loadPiConfigRef = useRef(loadPiConfig);
@@ -567,8 +558,7 @@ function AppShell(): React.ReactElement {
             const command = detail?.command?.trim();
             if (!command) return;
             setTerminalCommandTarget({ command, mode: detail?.mode ?? "run", nonce: Date.now() });
-            setWorkbenchView("terminal");
-            setActiveSection("workbench");
+            openWorkbenchInRail("terminal");
         };
         const onOpenFile = (e: Event): void => {
             const detail = (e as CustomEvent<{ path?: string; mode?: "edit" | "diff" }>).detail;
@@ -580,8 +570,7 @@ function AppShell(): React.ReactElement {
                 mode: detail?.mode,
                 nonce: Date.now(),
             });
-            setWorkbenchView("files");
-            setActiveSection("workbench");
+            openWorkbenchInRail("files");
         };
         const onOpenGitDiff = (e: Event): void => {
             const detail = (e as CustomEvent<{ file?: string }>).detail;
@@ -593,8 +582,7 @@ function AppShell(): React.ReactElement {
                 mode: "diff",
                 nonce: Date.now(),
             });
-            setWorkbenchView("files");
-            setActiveSection("workbench");
+            openWorkbenchInRail("git");
         };
         window.addEventListener("chatpanel:prefill", onPrefill);
         window.addEventListener("app:switch-section", onSwitchSection);
@@ -608,7 +596,7 @@ function AppShell(): React.ReactElement {
             window.removeEventListener("workspace:open-file", onOpenFile);
             window.removeEventListener("workspace:open-git-diff", onOpenGitDiff);
         };
-    }, []);
+    }, [openWorkbenchInRail]);
 
     // v1.0.16: CommandPalette 3 个 callback 真接通
     //  - onSelectFile: 用 chatpanel:prefill 事件把 @path 灌进 ChatInput(走 mention 格式)
@@ -640,8 +628,7 @@ function AppShell(): React.ReactElement {
             return;
         }
         if (section === "files" || section === "git" || section === "terminal") {
-            setWorkbenchView(section);
-            setActiveSection("workbench");
+            openWorkbenchInRail(section);
             return;
         }
         if (section === "search") {
@@ -653,10 +640,8 @@ function AppShell(): React.ReactElement {
             return;
         }
         if (section === "new-task") {
+            // 仅清空当前 session；Agent 在首条消息发送时由 ChatView 懒创建
             useSessionStore.setState({ currentSessionId: null });
-            if (currentWorkspace) {
-                void useAgentStore.getState().createAgent(currentWorkspace.id, `${currentWorkspace.name} Agent`);
-            }
             setActiveSection("new-task");
             requestChatInputFocus();
             return;
@@ -681,7 +666,7 @@ function AppShell(): React.ReactElement {
             logger.warn("[App] routeSection: unknown section, defaulting to chat:", section);
             setActiveSection("chat");
         }
-    }, [currentWorkspace]);
+    }, [openWorkbenchInRail]);
     routeSectionRef.current = routeSection;
 
     useEffect(() => {
@@ -849,6 +834,11 @@ function AppShell(): React.ReactElement {
             </div>
         </div>
     );
+    const panelLoadingFallback = (
+        <div className="flex min-h-0 flex-1 items-center justify-center text-xs text-[#888]">
+            {t("common.loading", { defaultValue: "Loading…" })}
+        </div>
+    );
 
     // modal/浮层 portal 目标(SSR-safe)
     const portalTarget = typeof document !== "undefined" ? document.body : null;
@@ -881,12 +871,16 @@ function AppShell(): React.ReactElement {
                 leftCollapsed={leftCollapsed}
                 rightCollapsed={activePanel !== "chat" || rightRailCollapsed}
                 leftWidth={leftSidebarWidth}
-                rightFloatingOpen={activePanel === "chat"}
+                rightWidth={rightRailWidth}
+                rightFloatingOpen={false}
                 rightFloatingTopOffset="54px"
                 rightFloatingBottomOffset="calc(var(--pi-global-composer-height,103px) + 12px)"
                 rightFloatingChrome={false}
                 onCollapseLeft={() => setLeftCollapsed((v) => !v)}
+                // 右栏仅对话面板有 WorkbenchRail；运行/扩展不传回调，避免浮钮成空操作
+                onCollapseRight={activePanel === "chat" ? handleToggleRightRail : undefined}
                 onLeftWidthChange={setLeftSidebarWidth}
+                onRightWidthChange={activePanel === "chat" ? setRightRailWidth : undefined}
                 leftSlot={
                     <MiniMaxCodeSidebar
                         currentSection={activeSection}
@@ -920,8 +914,11 @@ function AppShell(): React.ReactElement {
                                 enterOnMount={activePanel === "skills" && !visitedPanels.has("skills")}
                             >
                                 <ErrorBoundary fallback={panelFallback(t("app.panels.skills"))}>
-                                    <div className="flex min-h-0 flex-1 overflow-hidden">
-                                        <SkillsPanel />
+                                    {/* absolute inset-0：MotionPanelLayer 为 absolute 定位容器，强制扩展页铺满中栏，避免只占左半屏 */}
+                                    <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden">
+                                        <Suspense fallback={panelLoadingFallback}>
+                                            <SkillsPanel />
+                                        </Suspense>
                                     </div>
                                 </ErrorBoundary>
                             </MotionPanelLayer>
@@ -933,25 +930,9 @@ function AppShell(): React.ReactElement {
                                 enterOnMount={activePanel === "run" && !visitedPanels.has("run")}
                             >
                                 <ErrorBoundary fallback={panelFallback(t("app.panels.run"))}>
-                                    <RunPanel view={runView} onViewChange={setRunView} />
-                                </ErrorBoundary>
-                            </MotionPanelLayer>
-                        )}
-                        {(activePanel === "workbench" || visitedPanels.has("workbench")) && (
-                            <MotionPanelLayer
-                                active={activePanel === "workbench"}
-                                panelId="workbench"
-                                enterOnMount={activePanel === "workbench" && !visitedPanels.has("workbench")}
-                            >
-                                <ErrorBoundary fallback={panelFallback(t("app.panels.workbench"))}>
-                                    <WorkbenchPanel
-                                        workspacePath={currentWorkspace?.path}
-                                        workspaceId={currentWorkspace?.id}
-                                        view={workbenchView}
-                                        onViewChange={setWorkbenchView}
-                                        fileTarget={fileWorkspaceTarget}
-                                        terminalCommand={terminalCommandTarget}
-                                    />
+                                    <Suspense fallback={panelLoadingFallback}>
+                                        <RunPanel view={runView} onViewChange={setRunView} />
+                                    </Suspense>
                                 </ErrorBoundary>
                             </MotionPanelLayer>
                         )}
@@ -962,7 +943,9 @@ function AppShell(): React.ReactElement {
                                 enterOnMount={activePanel === "history" && !visitedPanels.has("history")}
                             >
                                 <ErrorBoundary fallback={panelFallback(t("app.panels.history"))}>
-                                    <SessionCenter onOpenChat={() => setActiveSection("chat")} />
+                                    <Suspense fallback={panelLoadingFallback}>
+                                        <SessionCenter onOpenChat={() => setActiveSection("chat")} />
+                                    </Suspense>
                                 </ErrorBoundary>
                             </MotionPanelLayer>
                         )}
@@ -970,9 +953,13 @@ function AppShell(): React.ReactElement {
                 }
                 rightSlot={
                     activePanel === "chat" ? (
-                        <RightRail
+                        <WorkbenchRail
                             workspacePath={currentWorkspace?.path}
                             workspaceId={currentWorkspace?.id}
+                            activeTab={rightRailActiveTab}
+                            onTabChange={(tab) => useSettingsStore.setState({ rightRailActiveTab: tab })}
+                            fileTarget={fileWorkspaceTarget}
+                            terminalCommand={terminalCommandTarget}
                             tasks={taskProgress.tasks}
                         />
                     ) : null
@@ -982,7 +969,7 @@ function AppShell(): React.ReactElement {
             {/* Modal/浮层 全部用 createPortal 挂到 body,绕开 layout overflow:hidden */}
             {portalTarget &&
                 createPortal(
-                    <>
+                    <Suspense fallback={null}>
                         <CommandPalette
                             isOpen={paletteOpen}
                             onClose={() => setPaletteOpen(false)}
@@ -1017,7 +1004,7 @@ function AppShell(): React.ReactElement {
                         {showOnboarding && (
                             <Onboarding onComplete={() => setShowOnboarding(false)} />
                         )}
-                    </>,
+                    </Suspense>,
                     portalTarget,
                 )}
 
@@ -1026,7 +1013,9 @@ function AppShell(): React.ReactElement {
                 pendingApprovalCount > 0 &&
                 portalTarget &&
                 createPortal(
-                    <ApprovalPanel isOpen onToggle={closeApproval} />,
+                    <Suspense fallback={null}>
+                        <ApprovalPanel isOpen onToggle={closeApproval} />
+                    </Suspense>,
                     portalTarget,
                 )}
         </>

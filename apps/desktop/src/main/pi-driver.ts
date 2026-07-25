@@ -14,6 +14,7 @@ import { join } from 'path';
 import { homedir, platform } from 'os';
 import { EventEmitter } from 'events';
 import log from 'electron-log/main';
+import { MANAGED_RUNTIME_ROOT } from './services/pi-session/managed-runtime';
 
 // ── 类型 ────────────────────────────────────────────────────────
 
@@ -59,12 +60,6 @@ export type { PiAgentModel, PiAgentConfig } from './types';
 
 const PI_NPM_PACKAGE = '@earendil-works/pi-coding-agent';
 const PI_AGENT_DIR = join(homedir(), '.pi', 'agent');
-const MANAGED_RUNTIME_ROOT = join(
-  process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
-  'PiDesktop',
-  'runtime',
-  'pi',
-);
 const MANAGED_RUNTIME_BACKUP = `${MANAGED_RUNTIME_ROOT}.previous`;
 
 // Windows 上 npm global bin 的常见位置
@@ -88,6 +83,11 @@ export class PiDriver extends EventEmitter {
   private npmProcess: ChildProcess | null = null;
   // 瞬态子进程 (getLatestVersion/uninstall 等): 跟踪以便 destroy 时统一回收, 避免孤儿
   private transientChildren = new Set<ChildProcess>();
+  /** 远程版本查询 in-flight 去重 */
+  private remoteVersionInFlight: Promise<string | null> | null = null;
+  private lastRemoteCheckAt = 0;
+  private static readonly REMOTE_CHECK_MIN_INTERVAL_MS = 5 * 60_000;
+  private static readonly LOCAL_CACHE_TTL_MS = 30_000;
 
   /** 获取上次检测的缓存状态 */
   get cachedStatus(): PiStatus | null {
@@ -101,69 +101,71 @@ export class PiDriver extends EventEmitter {
   // ── 检测 Pi CLI ──────────────────────────────────────────────
 
   /**
-   * 检测本地 Pi CLI 安装状态
-   * 检查顺序：PATH → npm global → 常见安装路径
+   * 两段式检测：
+   * 1. 立即完成本地 detectSync 并返回
+   * 2. 后台查 npm 最新版本，合并后更新 cache（调用方可再读 cachedStatus）
    */
   async detect(): Promise<PiStatus> {
-    const result: PiStatus = {
-      installed: false,
-      localVersion: null,
-      latestVersion: null,
-      updateAvailable: false,
-      executablePath: null,
-      installMethod: 'unknown',
-      configExists: false,
-      defaultProvider: null,
-      defaultModel: null,
-      managedRuntimePath: MANAGED_RUNTIME_ROOT,
-      runtimeSource: 'none',
-      runtimeChannel: 'stable',
-      lastCheckedAt: Date.now(),
-    };
-
-    // 1. 检查配置目录
-    result.configExists = existsSync(PI_AGENT_DIR);
-
-    // 2. 读取 Pi Agent 配置
-    const config = this.loadConfig();
-    if (config) {
-      result.defaultProvider = config.defaultProvider;
-      result.defaultModel = config.defaultModel;
-    }
-
-    // 3. 检测 pi 可执行文件
-    const detection = this.findPiExecutable();
-    if (detection) {
-      result.installed = true;
-      result.executablePath = detection.path;
-      result.installMethod = detection.method;
-      result.runtimeSource = detection.method === 'managed' ? 'managed' : 'global';
-      result.localVersion = this.getLocalVersion(detection.path);
-    }
-
-    // 4. 获取远程最新版本（异步，不阻塞）
+    const local = this.detectSync();
     try {
-      result.latestVersion = await this.getLatestVersion();
-      if (result.localVersion && result.latestVersion) {
-        result.updateAvailable = this.compareVersions(result.localVersion, result.latestVersion) < 0;
+      const latestVersion = await this.getLatestVersionCached();
+      if (latestVersion) {
+        const merged: PiStatus = {
+          ...local,
+          latestVersion,
+          updateAvailable: Boolean(
+            local.localVersion
+            && this.compareVersions(local.localVersion, latestVersion) < 0,
+          ),
+          lastCheckedAt: Date.now(),
+        };
+        this._cachedStatus = merged;
+        return merged;
       }
     } catch (err) {
       log.warn('[PiDriver] Failed to fetch latest version:', err);
     }
-
-    this._cachedStatus = result;
-    return result;
+    // 保留上次远程版本信息，避免 UI 闪烁
+    if (this._cachedStatus?.latestVersion && !local.latestVersion) {
+      const merged: PiStatus = {
+        ...local,
+        latestVersion: this._cachedStatus.latestVersion,
+        updateAvailable: Boolean(
+          local.localVersion
+          && this._cachedStatus.latestVersion
+          && this.compareVersions(local.localVersion, this._cachedStatus.latestVersion) < 0,
+        ),
+      };
+      this._cachedStatus = merged;
+      return merged;
+    }
+    return local;
   }
 
   /**
    * 快速检测（仅本地，不查远程版本）
+   * 若缓存未过期则直接返回，避免重复 spawn/where
    */
-  detectSync(): PiStatus {
+  detectSync(options?: { force?: boolean }): PiStatus {
+    const force = options?.force === true;
+    if (
+      !force
+      && this._cachedStatus
+      && typeof this._cachedStatus.lastCheckedAt === 'number'
+      && Date.now() - this._cachedStatus.lastCheckedAt < PiDriver.LOCAL_CACHE_TTL_MS
+    ) {
+      return this._cachedStatus;
+    }
+
+    const previousLatest = this._cachedStatus?.latestVersion ?? null;
+    const previousUpdate = this._cachedStatus?.updateAvailable ?? false;
+
     const result: PiStatus = {
       installed: false,
       localVersion: null,
-      latestVersion: null,
-      updateAvailable: false,
+      // 保留上次远程字段，避免本地刷新时 UI 丢失 update badge
+      latestVersion: previousLatest,
+      updateAvailable: previousUpdate,
       executablePath: null,
       installMethod: 'unknown',
       configExists: existsSync(PI_AGENT_DIR),
@@ -188,10 +190,36 @@ export class PiDriver extends EventEmitter {
       result.installMethod = detection.method;
       result.runtimeSource = detection.method === 'managed' ? 'managed' : 'global';
       result.localVersion = this.getLocalVersion(detection.path);
+      if (result.localVersion && result.latestVersion) {
+        result.updateAvailable = this.compareVersions(result.localVersion, result.latestVersion) < 0;
+      }
     }
 
     this._cachedStatus = result;
     return result;
+  }
+
+  /** 带 TTL / in-flight 去重的远程版本查询 */
+  private async getLatestVersionCached(): Promise<string | null> {
+    const now = Date.now();
+    if (
+      this._cachedStatus?.latestVersion
+      && now - this.lastRemoteCheckAt < PiDriver.REMOTE_CHECK_MIN_INTERVAL_MS
+    ) {
+      return this._cachedStatus.latestVersion;
+    }
+    if (this.remoteVersionInFlight) {
+      return this.remoteVersionInFlight;
+    }
+    this.remoteVersionInFlight = this.getLatestVersion()
+      .then((version) => {
+        this.lastRemoteCheckAt = Date.now();
+        return version;
+      })
+      .finally(() => {
+        this.remoteVersionInFlight = null;
+      });
+    return this.remoteVersionInFlight;
   }
 
   // ── 安装 / 更新 / 卸载 ──────────────────────────────────────
@@ -249,6 +277,74 @@ export class PiDriver extends EventEmitter {
       child.on('error', (err) => {
         this.transientChildren.delete(child);
         this.emitProgress('error', `卸载出错: ${err.message}`);
+        reject(err);
+      });
+    });
+  }
+
+  /**
+   * 同步托管 runtime 的 pi 版本到全局 npm（供终端 `pi` 命令使用）
+   *
+   * 读托管 runtime 的 package.json 拿确切版本号，装同版本到全局，
+   * 保证终端 pi 版本与桌面端实际运行版本一致。
+   */
+  syncToGlobal(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const managedPkg = join(MANAGED_RUNTIME_ROOT, 'node_modules', PI_NPM_PACKAGE, 'package.json');
+      if (!existsSync(managedPkg)) {
+        const msg = '托管 Pi Runtime 不存在，无法同步。请先在设置中安装 Pi。';
+        this.emitProgress('error', msg);
+        reject(new Error(msg));
+        return;
+      }
+
+      let version: string;
+      try {
+        const pkg = JSON.parse(readFileSync(managedPkg, 'utf-8')) as { version?: string };
+        if (!pkg.version) {
+          throw new Error('package.json 缺少 version 字段');
+        }
+        version = pkg.version;
+      } catch (err) {
+        const msg = `读取托管 Pi Runtime 版本失败: ${err instanceof Error ? err.message : String(err)}`;
+        this.emitProgress('error', msg);
+        reject(new Error(msg));
+        return;
+      }
+
+      this.emitProgress('downloading', `正在同步 Pi v${version} 到全局 npm...`);
+      const npm = this.getNpmCommand();
+      const args = ['install', '-g', `${PI_NPM_PACKAGE}@${version}`];
+      const child = spawn(npm, args, {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        shell: platform() === 'win32',
+      });
+
+      let stderr = '';
+      this.transientChildren.add(child);
+      child.stderr?.on('data', (d: Buffer) => { stderr += d.toString(); });
+      child.stdout?.on('data', (d: Buffer) => {
+        const line = d.toString().trim();
+        if (line.includes('added') || line.includes('changed')) {
+          this.emitProgress('installing', line);
+        }
+      });
+
+      child.on('close', (code) => {
+        this.transientChildren.delete(child);
+        if (code === 0) {
+          this.emitProgress('done', `Pi v${version} 已同步到全局 npm`);
+          resolve();
+        } else {
+          const msg = `同步失败 (exit ${code}): ${stderr.trim()}`;
+          this.emitProgress('error', msg);
+          reject(new Error(msg));
+        }
+      });
+
+      child.on('error', (err) => {
+        this.transientChildren.delete(child);
+        this.emitProgress('error', `同步出错: ${err.message}`);
         reject(err);
       });
     });

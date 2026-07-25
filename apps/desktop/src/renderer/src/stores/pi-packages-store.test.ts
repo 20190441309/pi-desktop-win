@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePiPackagesStore } from "./pi-packages-store";
+import { useToastStore } from "./toast-store";
 
 function resetStore(): void {
   usePiPackagesStore.setState({
@@ -19,6 +20,7 @@ function resetStore(): void {
 describe("pi-packages-store", () => {
   beforeEach(() => {
     resetStore();
+    useToastStore.getState().clearAll();
   });
 
   afterEach(() => {
@@ -123,5 +125,70 @@ describe("pi-packages-store", () => {
     expect(usePiPackagesStore.getState().loading).toBe(false);
     expect(usePiPackagesStore.getState().results).toEqual([]);
     expect(usePiPackagesStore.getState().error).toBeNull();
+  });
+
+  it("emits a success toast on install", async () => {
+    (globalThis as { window: unknown }).window = {
+      piAPI: {
+        packagesInstall: vi.fn(async () => ({
+          success: true,
+          message: "已安装 npm:pi-git",
+          requiresRestart: true,
+        })),
+        packagesListInstalled: vi.fn(async () => []),
+        packagesSearch: vi.fn(async () => []),
+      },
+    };
+
+    await usePiPackagesStore.getState().install("npm:pi-git");
+
+    expect(usePiPackagesStore.getState().lastAction?.message).toBe("已安装 npm:pi-git");
+    const toasts = useToastStore.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0].tone).toBe("success");
+    expect(toasts[0].message).toContain("已安装 npm:pi-git");
+    expect(toasts[0].message).toContain("新 Pi 会话或重启当前会话后生效");
+  });
+
+  it("emits a success toast on remove", async () => {
+    (globalThis as { window: unknown }).window = {
+      piAPI: {
+        packagesRemove: vi.fn(async () => ({
+          success: true,
+          message: "已卸载 npm:pi-git",
+          requiresRestart: true,
+        })),
+        packagesListInstalled: vi.fn(async () => []),
+        packagesSearch: vi.fn(async () => []),
+      },
+    };
+
+    await usePiPackagesStore.getState().remove("npm:pi-git");
+
+    expect(usePiPackagesStore.getState().lastAction?.message).toBe("已卸载 npm:pi-git");
+    const toasts = useToastStore.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0].tone).toBe("success");
+  });
+
+  it("emits a success toast on update, reflecting already-up-to-date message", async () => {
+    (globalThis as { window: unknown }).window = {
+      piAPI: {
+        packagesUpdate: vi.fn(async () => ({
+          success: true,
+          message: "pi-git 已是最新版本",
+          requiresRestart: true,
+        })),
+        packagesListInstalled: vi.fn(async () => []),
+      },
+    };
+
+    await usePiPackagesStore.getState().update("npm:pi-git");
+
+    expect(usePiPackagesStore.getState().lastAction?.message).toBe("pi-git 已是最新版本");
+    const toasts = useToastStore.getState().toasts;
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0].tone).toBe("success");
+    expect(toasts[0].message).toContain("已是最新版本");
   });
 });

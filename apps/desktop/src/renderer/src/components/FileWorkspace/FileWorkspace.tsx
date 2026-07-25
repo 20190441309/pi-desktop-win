@@ -17,6 +17,7 @@ interface FileWorkspaceProps {
   workspacePath: string;
   workspaceId?: string;
   initialTarget?: { path: string; mode?: "edit" | "diff"; nonce: number } | null;
+  compact?: boolean;
 }
 
 const AUTO_SAVE_DELAY_MS = 700;
@@ -151,7 +152,7 @@ function updateTreeNode(
   return changed ? { ...node, children } : node;
 }
 
-export function FileWorkspace({ workspacePath, workspaceId, initialTarget }: FileWorkspaceProps): React.JSX.Element {
+export function FileWorkspace({ workspacePath, workspaceId, initialTarget, compact }: FileWorkspaceProps): React.JSX.Element {
   const [tree, setTree] = useState<FileTreeNode | null>(null);
   const [treeState, setTreeState] = useState<LoadState>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -767,8 +768,8 @@ export function FileWorkspace({ workspacePath, workspaceId, initialTarget }: Fil
   };
 
   return (
-    <div className="flex h-full min-h-0 bg-[var(--mm-bg-main)] text-[var(--mm-text-primary)]" role="region" aria-label={t("fileWorkspace.region")}>
-      <aside className="flex h-full w-[300px] shrink-0 flex-col border-r border-[var(--mm-border)] bg-[var(--mm-bg-panel)]">
+    <div className={`flex h-full min-h-0 bg-[var(--mm-bg-main)] text-[var(--mm-text-primary)] ${compact ? "overflow-x-auto" : ""}`} role="region" aria-label={t("fileWorkspace.region")}>
+      <aside className={`flex h-full shrink-0 flex-col border-r border-[var(--mm-border)] bg-[var(--mm-bg-panel)] ${compact ? "w-[200px]" : "w-[300px]"}`}>
         <div className="border-b border-[var(--mm-border)] px-4 py-3">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
@@ -920,7 +921,7 @@ export function FileWorkspace({ workspacePath, workspaceId, initialTarget }: Fil
               ) : diffState === "error" ? (
                 <div className="text-sm text-[var(--color-error)]">{error}</div>
               ) : diffContent ? (
-                <DiffViewer diff={diffContent} maxHeight="calc(100vh - 160px)" />
+                <DiffViewer diff={diffContent} maxHeight={compact ? "100%" : "calc(100vh - 160px)"} />
               ) : (
                 <div className="rounded-lg border border-dashed border-[var(--mm-border)] bg-[var(--mm-bg-panel)] px-4 py-8 text-center text-sm text-[var(--mm-text-secondary)]">
                   {t("fileWorkspace.emptyStates.noDiff")}
@@ -944,7 +945,7 @@ export function FileWorkspace({ workspacePath, workspaceId, initialTarget }: Fil
                   {t("fileWorkspace.actions.copyDraft")}
                 </button>
               </div>
-              <DiffViewer diff={saveConflict.diff} maxHeight="calc(100vh - 230px)" />
+              <DiffViewer diff={saveConflict.diff} maxHeight={compact ? "100%" : "calc(100vh - 230px)"} />
             </div>
           ) : contentState === "loading" ? (
             <div className="p-5 text-sm text-[var(--mm-text-secondary)]">{t("fileWorkspace.status.reading")}...</div>
@@ -981,8 +982,8 @@ export function FileWorkspace({ workspacePath, workspaceId, initialTarget }: Fil
                 onSave={() => {
                   if (isDirty && viewMode === "edit") void saveDraft();
                 }}
-                className="min-h-[400px]"
-                height="max(400px, calc(100vh - 128px))"
+                className="min-h-[300px]"
+                height={compact ? "100%" : "max(400px, calc(100vh - 128px))"}
               />
             </div>
           ) : null}
@@ -1014,7 +1015,7 @@ export function FileWorkspace({ workspacePath, workspaceId, initialTarget }: Fil
         </div>
       </main>
 
-      <aside className="hidden h-full w-[240px] shrink-0 border-l border-[var(--mm-border)] bg-[var(--mm-bg-panel)] p-4 text-xs lg:block">
+      <aside className={`hidden h-full w-[240px] shrink-0 border-l border-[var(--mm-border)] bg-[var(--mm-bg-panel)] p-4 text-xs ${compact ? "hidden" : "lg:block"}`}>
         <h2 className="m-0 mb-3 text-sm font-semibold">{t("fileWorkspace.details.heading")}</h2>
         <dl className="space-y-3">
           <div>

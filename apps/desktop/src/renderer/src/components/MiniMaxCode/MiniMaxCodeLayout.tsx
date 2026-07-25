@@ -18,10 +18,17 @@ import { MiniMaxCodeTitleBar } from "./MiniMaxCodeTitleBar";
 const DEFAULT_LEFT_WIDTH = 190;
 const MIN_LEFT_WIDTH = 160;
 const MAX_LEFT_WIDTH = 320;
+const DEFAULT_RIGHT_WIDTH = 480;
+const MIN_RIGHT_WIDTH = 360;
+const MAX_RIGHT_WIDTH = 800;
 const RIGHT_FLOATING_MOTION_MS = 180;
 
 function clampLeftWidth(width: number): number {
     return Math.max(MIN_LEFT_WIDTH, Math.min(MAX_LEFT_WIDTH, Math.round(width)));
+}
+
+function clampRightWidth(width: number): number {
+    return Math.max(MIN_RIGHT_WIDTH, Math.min(MAX_RIGHT_WIDTH, Math.round(width)));
 }
 
 export interface MiniMaxCodeLayoutProps {
@@ -45,6 +52,8 @@ export interface MiniMaxCodeLayoutProps {
     rightCollapsed?: boolean;
     /** 左栏宽度 */
     leftWidth?: number;
+    /** 右栏宽度（push 分栏模式） */
+    rightWidth?: number;
     /** 右栏是否以工作区浮窗形式显示 */
     rightFloatingOpen?: boolean;
     /** 右侧浮层距顶部的安全边距 */
@@ -59,6 +68,8 @@ export interface MiniMaxCodeLayoutProps {
     onCollapseRight?: () => void;
     /** 左栏拖拽宽度变更 */
     onLeftWidthChange?: (width: number) => void;
+    /** 右栏拖拽宽度变更（提供时启用 push 分栏模式，否则走老浮窗模式） */
+    onRightWidthChange?: (width: number) => void;
     /** 标题栏下方的 tab 栏 slot */
     topBarSlot?: React.ReactNode;
     /** 整体容器的额外 className */
@@ -111,6 +122,7 @@ export function MiniMaxCodeLayout({
     leftCollapsed = false,
     rightCollapsed = false,
     leftWidth = DEFAULT_LEFT_WIDTH,
+    rightWidth = DEFAULT_RIGHT_WIDTH,
     rightFloatingOpen = false,
     rightFloatingTopOffset = "12px",
     rightFloatingBottomOffset = "12px",
@@ -118,13 +130,17 @@ export function MiniMaxCodeLayout({
     onCollapseLeft,
     onCollapseRight,
     onLeftWidthChange,
+    onRightWidthChange,
     className = "",
 }: MiniMaxCodeLayoutProps): React.JSX.Element {
     const [isMaximized, setIsMaximized] = useState(false);
     const [isResizingLeft, setIsResizingLeft] = useState(false);
-    const resizeStateRef = useRef<{ startX: number; startWidth: number } | null>(null);
+    const [isResizingRight, setIsResizingRight] = useState(false);
+    const resizeStateRef = useRef<{ side: "left" | "right"; startX: number; startWidth: number } | null>(null);
     const resolvedLeftWidth = clampLeftWidth(leftWidth);
-    const showRightFloating = Boolean(rightSlot && rightFloatingOpen && !rightCollapsed);
+    const resolvedRightWidth = clampRightWidth(rightWidth);
+    const pushRightRail = Boolean(onRightWidthChange && rightSlot && !rightCollapsed);
+    const showRightFloating = Boolean(rightSlot && rightFloatingOpen && !rightCollapsed && !onRightWidthChange);
     const [renderRightFloating, setRenderRightFloating] = useState(showRightFloating);
     const [rightFloatingMotionState, setRightFloatingMotionState] = useState<"enter" | "exit">("exit");
 
@@ -138,8 +154,14 @@ export function MiniMaxCodeLayout({
     useEffect(() => {
         const handleMove = (clientX: number): void => {
             const state = resizeStateRef.current;
-            if (!state || !onLeftWidthChange) return;
-            onLeftWidthChange(clampLeftWidth(state.startWidth + clientX - state.startX));
+            if (!state) return;
+            const delta = clientX - state.startX;
+            if (state.side === "left" && onLeftWidthChange) {
+                onLeftWidthChange(clampLeftWidth(state.startWidth + delta));
+            } else if (state.side === "right" && onRightWidthChange) {
+                // 右栏在右侧，鼠标左移（delta 负）宽度增大
+                onRightWidthChange(clampRightWidth(state.startWidth - delta));
+            }
         };
         const handlePointerMove = (event: PointerEvent): void => {
             handleMove(event.clientX);
@@ -147,6 +169,7 @@ export function MiniMaxCodeLayout({
         const handleEnd = (): void => {
             resizeStateRef.current = null;
             setIsResizingLeft(false);
+            setIsResizingRight(false);
         };
         window.addEventListener("pointermove", handlePointerMove);
         window.addEventListener("pointerup", handleEnd);
@@ -156,7 +179,7 @@ export function MiniMaxCodeLayout({
             window.removeEventListener("pointerup", handleEnd);
             window.removeEventListener("pointercancel", handleEnd);
         };
-    }, [onLeftWidthChange]);
+    }, [onLeftWidthChange, onRightWidthChange]);
 
     useEffect(() => {
         let frameId: number | null = null;
@@ -184,6 +207,7 @@ export function MiniMaxCodeLayout({
     const startLeftResize = (clientX: number): void => {
         if (!onLeftWidthChange) return;
         resizeStateRef.current = {
+            side: "left",
             startX: clientX,
             startWidth: resolvedLeftWidth,
         };
@@ -208,6 +232,36 @@ export function MiniMaxCodeLayout({
         if (nextWidth === null) return;
         event.preventDefault();
         onLeftWidthChange(clampLeftWidth(nextWidth));
+    };
+
+    const startRightResize = (clientX: number): void => {
+        if (!onRightWidthChange) return;
+        resizeStateRef.current = {
+            side: "right",
+            startX: clientX,
+            startWidth: resolvedRightWidth,
+        };
+        setIsResizingRight(true);
+    };
+
+    const handleRightResizePointerDown = (event: React.PointerEvent<HTMLDivElement>): void => {
+        if (!onRightWidthChange) return;
+        event.preventDefault();
+        startRightResize(event.clientX);
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+    };
+
+    const handleRightResizeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+        if (!onRightWidthChange) return;
+        const step = event.shiftKey ? 24 : 10;
+        let nextWidth: number | null = null;
+        if (event.key === "ArrowLeft") nextWidth = resolvedRightWidth + step;
+        if (event.key === "ArrowRight") nextWidth = resolvedRightWidth - step;
+        if (event.key === "Home") nextWidth = MIN_RIGHT_WIDTH;
+        if (event.key === "End") nextWidth = MAX_RIGHT_WIDTH;
+        if (nextWidth === null) return;
+        event.preventDefault();
+        onRightWidthChange(clampRightWidth(nextWidth));
     };
 
     return (
@@ -242,11 +296,14 @@ export function MiniMaxCodeLayout({
                             onClick={onCollapseLeft}
                         />
                     ) : null}
-                    <FloatingToggleButton
-                        side="right"
-                        collapsed={rightCollapsed}
-                        onClick={onCollapseRight}
-                    />
+                    {/* 仅当存在右栏内容时显示展开/折叠；运行/扩展等面板 rightSlot=null 时不渲染占位按钮 */}
+                    {rightSlot && onCollapseRight ? (
+                        <FloatingToggleButton
+                            side="right"
+                            collapsed={rightCollapsed}
+                            onClick={onCollapseRight}
+                        />
+                    ) : null}
 
                     {/* 左侧栏 */}
                     <aside
@@ -288,10 +345,43 @@ export function MiniMaxCodeLayout({
                         {centerSlot}
                         <div
                             id="pi-global-composer-root"
-                            className="pointer-events-auto relative z-30 w-full shrink-0 bg-[var(--mm-bg-input)]"
+                            className="pointer-events-auto relative z-30 w-full shrink-0 bg-transparent"
                             aria-live="polite"
                         />
                     </main>
+
+                    {/* 右栏 push 分栏模式（onRightWidthChange 存在时） */}
+                    {pushRightRail ? (
+                        <>
+                            <div
+                                role="separator"
+                                aria-label="调整右侧栏宽度"
+                                aria-orientation="vertical"
+                                aria-valuemin={MIN_RIGHT_WIDTH}
+                                aria-valuemax={MAX_RIGHT_WIDTH}
+                                aria-valuenow={resolvedRightWidth}
+                                tabIndex={0}
+                                onPointerDown={handleRightResizePointerDown}
+                                onKeyDown={handleRightResizeKeyDown}
+                                className="absolute bottom-0 top-0 z-50 w-2 touch-none cursor-col-resize"
+                                style={{ right: resolvedRightWidth - 3 }}
+                            >
+                                <span className="mx-auto block h-full w-px bg-transparent transition-colors hover:bg-[var(--mm-border-strong)]" aria-hidden />
+                            </div>
+                            <aside
+                                className={`pi-motion-rail flex shrink-0 flex-col overflow-hidden border-l border-[var(--mm-border)] bg-[var(--mm-bg-main)] ${isResizingRight ? "" : "animate-layout"}`}
+                                style={{ width: resolvedRightWidth }}
+                                data-mmcode-region="right"
+                                data-collapsed="false"
+                                data-resizing={isResizingRight ? "true" : "false"}
+                                aria-label="workbench rail"
+                            >
+                                <div className="pi-motion-rail-content min-h-0 min-w-0 flex-1 overflow-hidden">
+                                    {rightSlot}
+                                </div>
+                            </aside>
+                        </>
+                    ) : null}
 
                     {renderRightFloating ? (
                         <aside

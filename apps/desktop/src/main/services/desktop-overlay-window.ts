@@ -142,14 +142,17 @@ export class DesktopOverlayWindowManager {
     }
 
     private applyWindowState(): void {
-        const overlayWindow = this.ensureWindow();
+        // 仅在真正需要显示时才创建 overlay 窗口，避免冷启动多开一个 BrowserWindow
         const shouldShow = this.overlayState.visible
             && !this.isMainWindowVisible()
             && this.options.showWhenMainWindowHidden === true;
         if (!shouldShow) {
-            overlayWindow.hide();
+            if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
+                this.overlayWindow.hide();
+            }
             return;
         }
+        const overlayWindow = this.ensureWindow();
         const workArea = this.resolveWorkArea();
         overlayWindow.setBounds(computeDesktopOverlayBounds(workArea, {
             width: this.overlayState.width,

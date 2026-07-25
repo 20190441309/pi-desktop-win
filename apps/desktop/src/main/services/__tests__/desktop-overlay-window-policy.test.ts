@@ -51,19 +51,17 @@ describe("desktop overlay visibility policy", () => {
     electronMocks.windows.length = 0;
   });
 
-  it("does not show progress reminders after the main window is hidden by default", () => {
+  it("does not create overlay window by default when main window is hidden", () => {
     const manager = new DesktopOverlayWindowManager(() => ({
       isDestroyed: () => false,
       isVisible: () => false,
       getBounds: () => ({ x: 0, y: 0, width: 900, height: 700 }),
     }) as never);
-    electronMocks.windows[0]?.showInactive.mockClear();
 
     manager.updateWindowState({ visible: true, width: 336, height: 96 });
 
-    expect(electronMocks.windows).toHaveLength(1);
-    expect(electronMocks.windows[0]?.showInactive).not.toHaveBeenCalled();
-    expect(electronMocks.windows[0]?.hide).toHaveBeenCalled();
+    // 冷启动优化：默认策略下不 ensureWindow，避免多开 BrowserWindow
+    expect(electronMocks.windows).toHaveLength(0);
   });
 
   it("still supports an explicit opt-in for hidden-window progress surfaces", () => {
@@ -75,10 +73,10 @@ describe("desktop overlay visibility policy", () => {
       }) as never,
       { showWhenMainWindowHidden: true },
     );
-    electronMocks.windows[0]?.showInactive.mockClear();
 
     manager.updateWindowState({ visible: true, width: 336, height: 96 });
 
+    expect(electronMocks.windows).toHaveLength(1);
     expect(electronMocks.windows[0]?.showInactive).toHaveBeenCalled();
   });
 });

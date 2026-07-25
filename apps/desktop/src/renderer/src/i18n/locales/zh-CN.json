@@ -237,6 +237,23 @@
       "connected": "已连接",
       "disconnected": "未连接"
     },
+    "contextUsage": "上下文 {{used}} / {{window}}（{{percent}}%）",
+    "contextUsageUnavailable": "暂无上下文占用数据",
+    "contextPanel": {
+      "title": "上下文用量",
+      "usedLine": "已使用 {{used}} / {{window}}",
+      "rows": {
+        "context": "当前上下文占用",
+        "sessionTotal": "会话累计 Token",
+        "model": "模型"
+      },
+      "footnote": "暂不支持按系统提示词 / 工具 / 消息分类；数值为 SDK 当前窗口占用估计。",
+      "compact": "压缩当前会话",
+      "compacting": "压缩中…",
+      "compactTriggered": "已触发上下文压缩",
+      "compactFailed": "压缩失败，请稍后重试",
+      "compactUnavailable": "当前无法压缩（需已打开工作区）"
+    },
     "session": {
       "untitled": "未命名会话",
       "renameAria": "重命名当前会话",
@@ -307,7 +324,7 @@
       "ready": "输入消息...（输入 / 唤起命令）",
       "noConnection": "Pi CLI 未连接，请确认 pi 已安装并添加到系统路径",
       "modelRequired": "请先配置模型后再开始对话",
-      "reference": "输入消息，使用 / 调用命令、@ 引用文件...",
+      "reference": "输入消息，/ 命令，@ 文件",
       "planRunning": "正在执行计划，输入内容会作为补充指令发送",
       "taskRunning": "任务运行中，输入内容会作为追加指令发送"
     },
@@ -1122,7 +1139,8 @@
       "detectFailed": "Pi 状态检测失败: {{message}}",
       "installFailed": "Pi CLI 安装失败: {{message}}",
       "updateFailed": "Pi CLI 更新失败: {{message}}",
-      "uninstallFailed": "Pi CLI 卸载失败: {{message}}"
+      "uninstallFailed": "Pi CLI 卸载失败: {{message}}",
+      "syncFailed": "同步 Pi 到全局 npm 失败: {{message}}"
     },
     "updater": {
       "checkFailed": "检查应用更新失败: {{message}}",
@@ -1191,6 +1209,12 @@
     "loading": {
       "files": "正在加载文件工作区...",
       "terminal": "正在加载终端..."
+    }
+  },
+  "workbenchRail": {
+    "ariaLabel": "工作台侧栏",
+    "tabs": {
+      "context": "环境"
     }
   },
   "titlebar": {

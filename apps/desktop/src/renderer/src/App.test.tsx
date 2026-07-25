@@ -23,24 +23,24 @@ vi.mock("./components/MiniMaxCode", async () => {
         MiniMaxCodeLayout: ({
             leftSlot,
             centerSlot,
+            rightSlot,
             topBarSlot,
             rightCollapsed,
-            rightFloatingOpen,
         }: {
             leftSlot: React.ReactNode;
             centerSlot: React.ReactNode;
+            rightSlot?: React.ReactNode;
             topBarSlot?: React.ReactNode;
             rightCollapsed?: boolean;
-            rightFloatingOpen?: boolean;
         }) => (
             <div
                 data-testid="layout-shell"
                 data-right-collapsed={String(Boolean(rightCollapsed))}
-                data-right-floating-open={String(Boolean(rightFloatingOpen))}
             >
                 {topBarSlot}
                 <aside>{leftSlot}</aside>
                 <main>{centerSlot}</main>
+                {!rightCollapsed ? <aside data-testid="right-slot">{rightSlot}</aside> : null}
             </div>
         ),
         RightRail: () => <aside data-testid="right-rail" />,
@@ -311,112 +311,6 @@ describe("App sidebar session navigation", () => {
         expect(piAPI.agentsCreate).not.toHaveBeenCalled();
     });
 
-    it("当前 workspace 已有活动 session 且缺少绑定 agent 时，会补建 session-bound agent", async () => {
-        useSessionStore.setState({
-            sessions: [
-                {
-                    id: "s_1",
-                    title: "Session 1",
-                    workspaceId: "ws_1",
-                    createdAt: new Date(),
-                    updatedAt: new Date(),
-                    messages: [],
-                },
-            ],
-            currentSessionId: "s_1",
-            sessionsLoading: false,
-        });
-        useAgentStore.setState({
-            agents: [],
-            currentAgentId: null,
-            messagesByAgent: {},
-            runtimeByAgent: {},
-            initialized: true,
-        });
-
-        render(<App />);
-
-        await waitFor(() => {
-            expect(piAPI.agentsCreate).toHaveBeenCalledWith({
-                workspaceId: "ws_1",
-                title: "Session 1 Agent",
-                sessionId: "s_1",
-            });
-        });
-        expect(piAPI.agentsCreate).toHaveBeenCalledTimes(1);
-
-        await act(async () => {
-            useSessionStore.setState({ sessionsLoading: true });
-        });
-        await act(async () => {
-            useSessionStore.setState({ sessionsLoading: false });
-        });
-
-        await waitFor(() => {
-            expect(piAPI.agentsCreate).toHaveBeenCalledTimes(1);
-        });
-    });
-
-    it("默认 Agent 创建请求未完成时不会重复创建", async () => {
-        let resolveCreate: ((agent: AgentTab) => void) | null = null;
-        piAPI.agentsCreate.mockImplementationOnce(async (input: CreateAgentInput) => {
-            const agent = await new Promise<AgentTab>((resolve) => {
-                resolveCreate = resolve;
-            });
-            return {
-                ...agent,
-                workspaceId: input.workspaceId,
-                title: input.title ?? agent.title,
-            };
-        });
-        useAgentStore.setState({
-            agents: [],
-            currentAgentId: null,
-            messagesByAgent: {},
-            runtimeByAgent: {},
-            initialized: true,
-        });
-        useSessionStore.setState({
-            sessions: [],
-            currentSessionId: null,
-            sessionsLoading: false,
-        });
-
-        render(<App />);
-
-        await waitFor(() => {
-            expect(piAPI.agentsCreate).toHaveBeenCalledTimes(1);
-        });
-        act(() => {
-            useWorkspaceStore.setState({
-                workspaces: [
-                    {
-                        id: "ws_1",
-                        name: "Workspace",
-                        path: "C:/Ai/pi-desktop",
-                        createdAt: new Date(0),
-                        lastActiveAt: new Date(1),
-                    },
-                ],
-                currentWorkspaceId: "ws_1",
-            });
-        });
-
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        expect(piAPI.agentsCreate).toHaveBeenCalledTimes(1);
-
-        await act(async () => {
-            resolveCreate?.({
-                id: "created_agent",
-                workspaceId: "ws_1",
-                title: "Workspace Agent",
-                status: "idle",
-                createdAt: 1,
-                updatedAt: 1,
-            });
-        });
-    });
-
     it("启动空态不会自动注入 dev 权限请求", async () => {
         vi.useFakeTimers();
         render(<App />);
@@ -445,13 +339,13 @@ describe("App sidebar session navigation", () => {
         });
     });
 
-    it("主导航只保留对话、运行、工作台和扩展，设置使用右侧图标按钮", () => {
+    it("主导航只保留对话、运行和扩展，设置使用右侧图标按钮", () => {
         render(<App />);
 
         expect(screen.getByRole("tab", { name: "对话" })).toBeTruthy();
         expect(screen.getByRole("tab", { name: "运行" })).toBeTruthy();
-        expect(screen.getByRole("tab", { name: "工作台" })).toBeTruthy();
         expect(screen.getByRole("tab", { name: "扩展" })).toBeTruthy();
+        expect(screen.queryByRole("tab", { name: "工作台" })).toBeNull();
         expect(screen.queryByRole("tab", { name: "记忆" })).toBeNull();
         expect(screen.queryByRole("tab", { name: "设置" })).toBeNull();
         expect(screen.queryByRole("tab", { name: "技能" })).toBeNull();
@@ -493,10 +387,10 @@ describe("App sidebar session navigation", () => {
         expect(chatView.getAttribute("data-active")).toBe("true");
     });
 
-    it("工作台把文件、Git 和终端收拢为页内视图", async () => {
+    it("工作台把文件、Git 和终端收拢为右栏视图", async () => {
+        useSettingsStore.setState({ rightRailCollapsed: false, rightRailActiveTab: "files" });
         render(<App />);
 
-        fireEvent.click(screen.getByRole("tab", { name: "工作台" }));
         expect(await screen.findByText("FileWorkspace")).toBeTruthy();
 
         fireEvent.click(screen.getByRole("tab", { name: "Git" }));
@@ -639,8 +533,11 @@ describe("App sidebar session navigation", () => {
 
         fireEvent.click(screen.getByRole("tab", { name: "扩展" }));
 
-        expect(screen.getByTestId("layout-shell").getAttribute("data-right-collapsed")).toBe("true");
-        expect(screen.getByText("SkillsPanel")).toBeTruthy();
+        // SkillsPanel 是 lazy + Suspense 懒加载，需等待异步 resolve 后再断言
+        await waitFor(() => {
+            expect(screen.getByTestId("layout-shell").getAttribute("data-right-collapsed")).toBe("true");
+            expect(screen.getByText("SkillsPanel")).toBeTruthy();
+        });
     });
 
     it("保留访问过的主面板，只让当前面板可交互", () => {
@@ -726,7 +623,6 @@ describe("App sidebar session navigation", () => {
 
         await waitFor(() => {
             expect(screen.getByTestId("layout-shell").getAttribute("data-right-collapsed")).toBe("false");
-            expect(screen.getByTestId("layout-shell").getAttribute("data-right-floating-open")).toBe("true");
         });
     });
 

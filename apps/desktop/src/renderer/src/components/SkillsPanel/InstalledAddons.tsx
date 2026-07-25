@@ -46,7 +46,7 @@ export function InstalledAddons(): React.JSX.Element {
   };
 
   return (
-    <div className="p-4">
+    <div className="box-border w-full min-w-0 p-4">
       {error && !loading && (
         <div className="mb-4 flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700" role="alert">
           <span className="min-w-0 flex-1 break-words">{error}</span>

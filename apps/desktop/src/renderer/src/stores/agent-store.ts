@@ -26,6 +26,8 @@ interface AgentStore {
 let unsubscribeState: (() => void) | undefined;
 let unsubscribeMessages: (() => void) | undefined;
 let unsubscribeRuntimeState: (() => void) | undefined;
+/** 并发 createAgent 去重（workspace + session + path） */
+const createAgentInflight = new Map<string, Promise<AgentTab>>();
 
 function hasSameVisibleMessage(left: AgentMessage, right: AgentMessage): boolean {
     return left.role === right.role && left.content === right.content;
@@ -105,24 +107,36 @@ export const useAgentStore = create<AgentStore>((set, get) => ({
     },
 
     createAgent: async (workspaceId, title, sessionPath, sessionId) => {
-        const agent = await window.piAPI.agentsCreate({ workspaceId, title, sessionPath, sessionId });
-        set((state) => ({
-            agents: [...state.agents.filter((item) => item.id !== agent.id), agent],
-            currentAgentId: agent.id,
-        }));
-        try {
-            const [messages, runtime] = await Promise.all([
-                window.piAPI.agentsMessages(agent.id),
-                window.piAPI.agentsRuntimeState(agent.id),
-            ]);
+        // 按 workspace+session 去重，避免首条消息连点触发并行 create（Pi SDK 很重）
+        const dedupeKey = `${workspaceId}::${sessionId ?? ""}::${sessionPath ?? ""}`;
+        const inflight = createAgentInflight.get(dedupeKey);
+        if (inflight) return inflight;
+
+        const createPromise = (async (): Promise<AgentTab> => {
+            const agent = await window.piAPI.agentsCreate({ workspaceId, title, sessionPath, sessionId });
             set((state) => ({
-                messagesByAgent: { ...state.messagesByAgent, [agent.id]: messages },
-                runtimeByAgent: { ...state.runtimeByAgent, [agent.id]: runtime },
+                agents: [...state.agents.filter((item) => item.id !== agent.id), agent],
+                currentAgentId: agent.id,
             }));
-        } catch (error) {
-            logger.warn("[agent-store] failed to hydrate new agent", error);
-        }
-        return agent;
+            try {
+                const [messages, runtime] = await Promise.all([
+                    window.piAPI.agentsMessages(agent.id),
+                    window.piAPI.agentsRuntimeState(agent.id),
+                ]);
+                set((state) => ({
+                    messagesByAgent: { ...state.messagesByAgent, [agent.id]: messages },
+                    runtimeByAgent: { ...state.runtimeByAgent, [agent.id]: runtime },
+                }));
+            } catch (error) {
+                logger.warn("[agent-store] failed to hydrate new agent", error);
+            }
+            return agent;
+        })().finally(() => {
+            createAgentInflight.delete(dedupeKey);
+        });
+
+        createAgentInflight.set(dedupeKey, createPromise);
+        return createPromise;
     },
 
     setCurrentAgent: (agentId) => set({ currentAgentId: agentId }),

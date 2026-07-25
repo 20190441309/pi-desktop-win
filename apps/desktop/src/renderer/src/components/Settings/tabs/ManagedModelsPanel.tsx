@@ -8,7 +8,7 @@ import { isIpcError, type ManagedModelEntry, type ManagedModelsResult, type Mana
 import { SectionTitle, SettingsCard, SettingsPage } from '../_shared';
 import { useFocusTrap } from '../../../hooks/useFocusTrap';
 import { useMotionPresence } from '../../../hooks/useMotionPresence';
-import { BUILTIN_PROVIDERS } from './built-in-providers';
+import { BUILTIN_PROVIDERS, getBuiltinModels } from './built-in-providers';
 
 type ModelFormState = {
     originalProviderId?: string;
@@ -18,6 +18,10 @@ type ModelFormState = {
     baseUrl: string;
     api: string;
     apiKey: string;
+    /** 编辑模式下显示的掩码预览（如 sk-...cret）；新增模式为空 */
+    apiKeyPreview?: string;
+    /** 标记 apiKey 是否被用户修改过；未修改时保存逻辑跳过 apiKey 字段 */
+    apiKeyModified: boolean;
     modelId: string;
     modelName: string;
     contextWindow: string;
@@ -33,6 +37,8 @@ const emptyModelForm: ModelFormState = {
     baseUrl: '',
     api: 'openai-completions',
     apiKey: '',
+    apiKeyPreview: undefined,
+    apiKeyModified: false,
     modelId: '',
     modelName: '',
     contextWindow: '',
@@ -73,7 +79,9 @@ function modelToForm(model: ManagedModelEntry): ModelFormState {
         providerName: model.providerName,
         baseUrl: model.baseUrl ?? '',
         api: apiFromApiType(model.api ?? model.apiType) ?? 'openai-completions',
-        apiKey: '',
+        apiKey: model.apiKeyPreview ?? '',
+        apiKeyPreview: model.apiKeyPreview,
+        apiKeyModified: false,
         modelId: model.modelId,
         modelName: model.modelName,
         contextWindow: model.contextWindow ? String(model.contextWindow) : '',
@@ -217,7 +225,8 @@ export function ManagedModelsPanel({ onPiConfigChanged }: { onPiConfigChanged: (
             providerName: form.providerName.trim(),
             baseUrl: form.baseUrl.trim(),
             api: form.api,
-            apiKey: form.apiKey.trim() || undefined,
+            // 编辑模式下：未修改则传 undefined（保留原值）；修改了才传新值（含空字符串表示清除）
+            apiKey: form.apiKeyModified ? (form.apiKey.trim() || undefined) : (form.originalModelId ? undefined : form.apiKey.trim() || undefined),
             modelId: form.modelId.trim(),
             modelName: form.modelName.trim(),
             contextWindow: parseOptionalInteger(form.contextWindow),
@@ -312,10 +321,56 @@ export function ManagedModelsPanel({ onPiConfigChanged }: { onPiConfigChanged: (
                             ))}
                         </select>
                     </label>
-                    <FormInput label="API Key" value={displayedForm.apiKey} onChange={(apiKey) => setForm({ ...displayedForm, apiKey })} placeholder={displayedForm.originalModelId ? '留空表示不修改' : ''} />
-                    <FormInput label="模型 ID" value={displayedForm.modelId} onChange={(modelId) => setForm({ ...displayedForm, modelId })} />
+                    <FormInput
+                        label="API Key"
+                        value={displayedForm.apiKey}
+                        onChange={(apiKey) => setForm({ ...displayedForm, apiKey, apiKeyModified: true })}
+                        placeholder={displayedForm.originalModelId ? '留空表示清除原值' : ''}
+                    />
+                    {displayedForm.originalModelId && displayedForm.apiKeyPreview && !displayedForm.apiKeyModified && (
+                        <p className="col-span-2 -mt-2 text-[10px] text-[var(--mm-text-tertiary)]">已配置 API Key（上方显示掩码值，修改后才会更新）</p>
+                    )}
+                    <ModelIdInput
+                        value={displayedForm.modelId}
+                        onChange={(modelId) => setForm({ ...displayedForm, modelId })}
+                        providerId={displayedForm.providerId}
+                    />
                     <FormInput label="模型名称" value={displayedForm.modelName} onChange={(modelName) => setForm({ ...displayedForm, modelName })} />
-                    <FormInput label="上下文窗口" value={displayedForm.contextWindow} onChange={(contextWindow) => setForm({ ...displayedForm, contextWindow })} />
+                    <label className="block text-xs font-medium text-[var(--mm-text-secondary)]">
+                        上下文窗口
+                        <div className="mt-1 flex gap-2">
+                            {([
+                                { label: '200K', value: '200000' },
+                                { label: '500K', value: '500000' },
+                                { label: '1M', value: '1000000' },
+                            ] as const).map((opt) => {
+                                const active = displayedForm.contextWindow === opt.value;
+                                return (
+                                    <button
+                                        key={opt.value}
+                                        type="button"
+                                        onClick={() => setForm({ ...displayedForm, contextWindow: opt.value })}
+                                        aria-pressed={active}
+                                        className={`flex-1 rounded-lg border px-3 py-2 text-xs font-medium transition-colors duration-150 ease-out ${
+                                            active
+                                                ? 'border-[var(--mm-accent-blue)] bg-[var(--mm-accent-blue)] text-white'
+                                                : 'border-[var(--mm-border)] bg-[var(--mm-bg-panel)] text-[var(--mm-text-primary)] hover:bg-[var(--mm-bg-sidebar)]'
+                                        }`}
+                                    >
+                                        {opt.label}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                        <input
+                            type="number"
+                            inputMode="numeric"
+                            value={displayedForm.contextWindow}
+                            onChange={(event) => setForm({ ...displayedForm, contextWindow: event.target.value })}
+                            placeholder="自定义"
+                            className="mt-2 w-full rounded-lg border border-[var(--mm-border)] bg-[var(--mm-bg-panel)] px-3 py-2 text-sm text-[var(--mm-text-primary)] outline-none focus:border-[var(--mm-accent-blue)]"
+                        />
+                    </label>
                     <FormInput label="最大输出 Token" value={displayedForm.maxTokens} onChange={(maxTokens) => setForm({ ...displayedForm, maxTokens })} />
                     <label className="flex items-center gap-2 text-sm text-[var(--mm-text-secondary)]">
                         <input type="checkbox" checked={displayedForm.reasoning} onChange={(event) => setForm({ ...displayedForm, reasoning: event.target.checked })} />
@@ -531,5 +586,81 @@ function FormInput({
                 className="mt-1 w-full rounded-lg border border-[var(--mm-border)] bg-[var(--mm-bg-panel)] px-3 py-2 text-sm text-[var(--mm-text-primary)] outline-none focus:border-[var(--mm-accent-blue)]"
             />
         </label>
+    );
+}
+
+function ModelIdInput({
+    value,
+    onChange,
+    providerId,
+}: {
+    value: string;
+    onChange: (value: string) => void;
+    providerId: string;
+}): React.JSX.Element {
+    const [open, setOpen] = useState(false);
+    const containerRef = useRef<HTMLDivElement>(null);
+    const models = getBuiltinModels(providerId);
+
+    useEffect(() => {
+        if (!open) return;
+        const handlePointerDown = (event: MouseEvent): void => {
+            if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+                setOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', handlePointerDown);
+        return () => document.removeEventListener('mousedown', handlePointerDown);
+    }, [open]);
+
+    const inputId = 'model-form-模型-id';
+    return (
+        <div ref={containerRef} className="relative block text-xs font-medium text-[var(--mm-text-secondary)]">
+            <label htmlFor={inputId}>模型 ID</label>
+            <div className="relative mt-1">
+                <input
+                    id={inputId}
+                    value={value}
+                    placeholder="输入或选择模型 ID"
+                    onChange={(event) => onChange(event.target.value)}
+                    onFocus={() => { if (models.length > 0) setOpen(true); }}
+                    className="w-full rounded-lg border border-[var(--mm-border)] bg-[var(--mm-bg-panel)] px-3 py-2 pr-9 text-sm text-[var(--mm-text-primary)] outline-none focus:border-[var(--mm-accent-blue)]"
+                />
+                {models.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => setOpen((prev) => !prev)}
+                        aria-label={open ? '收起模型列表' : '展开模型列表'}
+                        className="settings-pressable absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-[var(--mm-text-tertiary)] transition-colors duration-150 ease-out hover:bg-[var(--mm-bg-sidebar)] hover:text-[var(--mm-text-primary)]"
+                    >
+                        <svg width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
+                            <path d="M1 1L5 5L9 1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                    </button>
+                )}
+            </div>
+            {open && models.length > 0 && (
+                <ul
+                    role="listbox"
+                    className="absolute z-10 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-[var(--mm-border)] bg-[var(--mm-bg-panel)] py-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)]"
+                >
+                    {models.map((m) => {
+                        const active = m.id === value;
+                        return (
+                            <li key={m.id} role="option" aria-selected={active}>
+                                <button
+                                    type="button"
+                                    onClick={() => { onChange(m.id); setOpen(false); }}
+                                    className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors duration-100 ease-out ${active ? 'bg-[var(--mm-bg-sidebar)] text-[var(--mm-accent-blue)]' : 'text-[var(--mm-text-primary)] hover:bg-[var(--mm-bg-sidebar)]'}`}
+                                >
+                                    <span className="truncate font-mono">{m.id}</span>
+                                    <span className="ml-auto shrink-0 text-[var(--mm-text-tertiary)]">{m.name}</span>
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+        </div>
     );
 }

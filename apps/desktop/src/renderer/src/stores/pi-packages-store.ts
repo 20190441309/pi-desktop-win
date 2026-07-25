@@ -144,7 +144,10 @@ export const usePiPackagesStore = create<PiPackagesState>((set, get) => ({
         set({ error: message, actionSource: null, retryAction: () => get().install(source), lastFailedAction: { kind: "install", source, label: "安装" } });
         return;
       }
-      set({ lastAction: response as PiPackageActionResult, actionSource: null });
+      const result = response as PiPackageActionResult;
+      set({ lastAction: result, actionSource: null });
+      const note = result.requiresRestart ? "。新 Pi 会话或重启当前会话后生效。" : "";
+      addToast(`${result.message}${note}`, "success");
       await get().refreshInstalled();
       await get().search();
     } catch (err) {
@@ -162,7 +165,10 @@ export const usePiPackagesStore = create<PiPackagesState>((set, get) => ({
         addToast(message, "error", () => get().remove(source));
         return;
       }
-      set({ lastAction: response as PiPackageActionResult, actionSource: null });
+      const result = response as PiPackageActionResult;
+      set({ lastAction: result, actionSource: null });
+      const note = result.requiresRestart ? "。新 Pi 会话或重启当前会话后生效。" : "";
+      addToast(`${result.message}${note}`, "success");
       await get().refreshInstalled();
       await get().search();
     } catch (err) {
@@ -180,7 +186,10 @@ export const usePiPackagesStore = create<PiPackagesState>((set, get) => ({
         set({ error: message, actionSource: null, retryAction: () => get().update(source), lastFailedAction: { kind: "update", source, label: "更新" } });
         return;
       }
-      set({ lastAction: response as PiPackageActionResult, actionSource: null });
+      const result = response as PiPackageActionResult;
+      set({ lastAction: result, actionSource: null });
+      const note = result.requiresRestart ? "。新 Pi 会话或重启当前会话后生效。" : "";
+      addToast(`${result.message}${note}`, "success");
       await get().refreshInstalled();
     } catch (err) {
       set({ error: err instanceof Error ? err.message : String(err), actionSource: null, retryAction: () => get().update(source), lastFailedAction: { kind: "update", source, label: "更新" } });

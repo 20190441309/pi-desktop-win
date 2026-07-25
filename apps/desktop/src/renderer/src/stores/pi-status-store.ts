@@ -28,6 +28,7 @@ interface PiStatusState {
   install: () => Promise<void>;
   update: () => Promise<void>;
   uninstall: () => Promise<void>;
+  syncToGlobal: () => Promise<void>;
   cancelOperation: () => Promise<void>;
 
   // 内部
@@ -160,6 +161,25 @@ export const usePiStatusStore = create<PiStatusState>((set, get) => ({
     set({ isOperating: true, error: null, progress: { stage: 'downloading', message: '准备卸载...' } });
     try {
       const result = await api.uninstallPi();
+      const p = partition(result);
+      if (p.ok) {
+        set({ isOperating: false });
+        await get().refreshStatus();
+      } else {
+        set({ error: p.err, isOperating: false });
+      }
+    } catch (e) {
+      set({ error: String(e), isOperating: false });
+    }
+  },
+
+  syncToGlobal: async () => {
+    const api = window.piAPI;
+    if (!api) return;
+
+    set({ isOperating: true, error: null, progress: { stage: 'downloading', message: '准备同步到全局...' } });
+    try {
+      const result = await api.syncPiToGlobal();
       const p = partition(result);
       if (p.ok) {
         set({ isOperating: false });

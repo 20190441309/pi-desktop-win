@@ -11,6 +11,7 @@ interface RightRailProps {
   workspacePath?: string;
   workspaceId?: string;
   tasks?: TaskProgressItem[];
+  embedded?: boolean;
 }
 
 interface DiffStats {
@@ -66,7 +67,7 @@ function ProgressStatusIcon({ status }: { status: string }): React.JSX.Element {
   );
 }
 
-export function RightRail({ workspacePath, tasks = [] }: RightRailProps): React.JSX.Element {
+export function RightRail({ workspacePath, tasks = [], embedded }: RightRailProps): React.JSX.Element {
   const { t } = useI18n();
   const [git, setGit] = useState<GitStatus | null>(null);
   const [diffStats, setDiffStats] = useState<DiffStats>({ additions: 0, deletions: 0 });
@@ -228,7 +229,10 @@ export function RightRail({ workspacePath, tasks = [] }: RightRailProps): React.
 
   return (
     <aside
-      className="h-auto max-h-full w-full overflow-y-auto rounded-[8px] border border-[var(--right-rail-border)] bg-[var(--right-rail-bg)] px-3 py-3 text-[14px] leading-5 text-[var(--right-rail-text)] shadow-[var(--right-rail-shadow)] [font-family:var(--right-rail-font)] tracking-[0]"
+      className={embedded
+        ? "h-full w-full overflow-y-auto px-3 py-3 text-[14px] leading-5 text-[var(--right-rail-text)] [font-family:var(--right-rail-font)] tracking-[0]"
+        : "h-auto max-h-full w-full overflow-y-auto rounded-[8px] border border-[var(--right-rail-border)] bg-[var(--right-rail-bg)] px-3 py-3 text-[14px] leading-5 text-[var(--right-rail-text)] shadow-[var(--right-rail-shadow)] [font-family:var(--right-rail-font)] tracking-[0]"
+      }
       data-testid="right-rail-panel"
     >
       <section className="px-0.5 pb-3">

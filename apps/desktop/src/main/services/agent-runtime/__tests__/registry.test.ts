@@ -66,6 +66,7 @@ vi.mock("../../pi-session/factory", () => ({
             supportsThinking: vi.fn(() => true),
             getSessionStats: vi.fn(() => ({
                 tokens: { input: 12, output: 8, cacheRead: 0, cacheWrite: 0, total: 20 },
+                contextUsage: { tokens: 42000, contextWindow: 200000, percent: 21 },
             })),
         };
         if (sessionCreationState.nextActiveToolsError) {
@@ -908,6 +909,9 @@ describe("AgentRuntimeRegistry", () => {
             availableThinkingLevels: ["off", "low", "medium", "high", "xhigh"],
             supportsThinking: true,
             tokenUsage: { input: 12, output: 8, total: 20 },
+            contextTokens: 42000,
+            contextWindow: 200000,
+            contextPercent: 21,
         });
     });
 

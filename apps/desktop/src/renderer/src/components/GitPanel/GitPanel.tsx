@@ -5,6 +5,7 @@ import { useGit } from "../../hooks/useGit";
 interface GitPanelProps {
     workspacePath: string;
     initialTarget?: { file: string; nonce: number } | null;
+    compact?: boolean;
 }
 
 type ChangeKind = "modified" | "added" | "deleted" | "untracked";
@@ -168,7 +169,7 @@ function dispatchGitChanged(
     );
 }
 
-export function GitPanel({ workspacePath, initialTarget }: GitPanelProps): React.JSX.Element {
+export function GitPanel({ workspacePath, initialTarget, compact }: GitPanelProps): React.JSX.Element {
     const git = useGit(workspacePath);
     const {
         status,
@@ -481,8 +482,8 @@ export function GitPanel({ workspacePath, initialTarget }: GitPanelProps): React
     const noticeIsError = notice?.includes("失败") ?? false;
 
     return (
-        <div className="flex h-full min-h-0 bg-[var(--mm-bg-main)] text-[var(--mm-text-primary)]" role="region" aria-label="Git 面板">
-            <aside className="flex h-full w-[330px] shrink-0 flex-col border-r border-[var(--mm-border)] bg-[var(--mm-bg-panel)]">
+        <div className={`flex h-full min-h-0 bg-[var(--mm-bg-main)] text-[var(--mm-text-primary)] ${compact ? "overflow-x-auto" : ""}`} role="region" aria-label="Git 面板">
+            <aside className={`flex h-full shrink-0 flex-col border-r border-[var(--mm-border)] bg-[var(--mm-bg-panel)] ${compact ? "w-[220px]" : "w-[330px]"}`}>
                 <div className="border-b border-[var(--mm-border)] px-4 py-3">
                     <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
@@ -709,7 +710,7 @@ export function GitPanel({ workspacePath, initialTarget }: GitPanelProps): React
                                     </button>
                                 </div>
                             ) : diffContent ? (
-                                <DiffViewer diff={diffContent} maxHeight="calc(100vh - 230px)" />
+                                <DiffViewer diff={diffContent} maxHeight={compact ? "100%" : "calc(100vh - 230px)"} />
                             ) : (
                                 <div className="rounded-lg border border-dashed border-[var(--mm-border)] bg-[var(--mm-bg-panel)] px-4 py-8 text-center text-sm text-[var(--mm-text-secondary)]">
                                     没有可显示的 diff。
@@ -737,7 +738,7 @@ export function GitPanel({ workspacePath, initialTarget }: GitPanelProps): React
                             </div>
                         </div>
                     ) : diffContent ? (
-                        <DiffViewer diff={diffContent} maxHeight="calc(100vh - 170px)" />
+                        <DiffViewer diff={diffContent} maxHeight={compact ? "100%" : "calc(100vh - 170px)"} />
                     ) : (
                         <div className="flex h-full items-center justify-center text-sm text-[var(--mm-text-secondary)]">
                             从左侧选择一个文件查看变更。

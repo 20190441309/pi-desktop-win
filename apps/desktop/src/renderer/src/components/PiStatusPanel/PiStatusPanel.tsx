@@ -97,6 +97,7 @@ export function PiStatusPanel(): React.JSX.Element {
     install,
     update,
     uninstall,
+    syncToGlobal,
     cancelOperation,
     setupListeners,
     cleanupListeners,
@@ -267,6 +268,18 @@ export function PiStatusPanel(): React.JSX.Element {
             title="卸载 Pi CLI"
           >
             卸载
+          </Button>
+        )}
+
+        {/* 同步托管 runtime 版本到全局 npm（仅托管 runtime 存在时显示） */}
+        {isInstalled && status?.runtimeSource === 'managed' && !isOperating && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={syncToGlobal}
+            title="把托管 Pi 版本同步到全局 npm，让终端 pi 命令和桌面端版本一致"
+          >
+            同步到全局
           </Button>
         )}
       </div>

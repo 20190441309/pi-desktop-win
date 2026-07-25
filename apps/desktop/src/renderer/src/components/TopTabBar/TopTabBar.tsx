@@ -16,7 +16,6 @@ interface TabDef {
 const TAB_DEFS: TabDef[] = [
     { id: "chat", labelKey: "topbar.chat" },
     { id: "run", labelKey: "topbar.run" },
-    { id: "workbench", labelKey: "topbar.workbench" },
     { id: "extensions", labelKey: "topbar.extensions" },
 ];
 

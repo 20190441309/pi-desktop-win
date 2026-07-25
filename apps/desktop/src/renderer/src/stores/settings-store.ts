@@ -35,6 +35,7 @@ interface SettingsState {
   /** v1.0.9: 最近一次写错误 (IpcError | string | null). 设置窗口订阅后翻译显示. */
   lastWriteError: IpcError | string | null;
   rightRailCollapsed: boolean;
+  rightRailActiveTab: 'context' | 'files' | 'git' | 'terminal';
   sidebarGroupMode: 'date' | 'workspace';
 
   // Actions
@@ -356,6 +357,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => {
     piModels: null,
     lastWriteError: null,
     rightRailCollapsed: true,
+    rightRailActiveTab: 'context',
     sidebarGroupMode: defaultSettings.sidebarGroupMode ?? 'date',
 
     // 从 Pi CLI 加载本地配置

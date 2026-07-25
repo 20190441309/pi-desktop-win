@@ -105,6 +105,7 @@ const piAPI: PiAPI = {
     installPi: () => ipcRenderer.invoke("pi:install") as Promise<PiStatus | IpcError>,
     updatePi: () => ipcRenderer.invoke("pi:update") as Promise<PiStatus | IpcError>,
     uninstallPi: () => ipcRenderer.invoke("pi:uninstall") as Promise<PiStatus | IpcError>,
+    syncPiToGlobal: () => ipcRenderer.invoke("pi:sync-to-global") as Promise<PiStatus | IpcError>,
     cancelPiOperation: () => ipcRenderer.invoke("pi:cancel-operation") as Promise<void>,
 
     onPiStatusChanged: (cb) => subscribe<PiStatus>("pi:status-changed", cb),

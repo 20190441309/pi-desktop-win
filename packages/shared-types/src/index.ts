@@ -129,6 +129,14 @@ export interface AgentRuntimeState {
         output?: number;
         total?: number;
     };
+    /**
+     * 当前上下文窗口占用（非会话累计 token）。
+     * 来自 session.getSessionStats().contextUsage；无数据时为 null/undefined。
+     */
+    contextTokens?: number | null;
+    contextWindow?: number | null;
+    /** 0–100；优先使用 SDK percent，勿用累计 totalTokens 推算 */
+    contextPercent?: number | null;
     sessionPath?: string;
 }
 
@@ -1372,6 +1380,7 @@ export interface PiAPI {
     installPi(): Promise<PiStatus | IpcError>;
     updatePi(): Promise<PiStatus | IpcError>;
     uninstallPi(): Promise<PiStatus | IpcError>;
+    syncPiToGlobal(): Promise<PiStatus | IpcError>;
     cancelPiOperation(): Promise<void>;
     onPiStatusChanged(cb: (status: PiStatus) => void): Unsubscribe;
     onPiInstallProgress(cb: (progress: PiInstallProgress) => void): Unsubscribe;

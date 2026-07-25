@@ -389,15 +389,14 @@ describe("ChatInput", () => {
     expect(agentModeButton.querySelector("svg")).toBeNull();
     expect(permissionButton.querySelectorAll("svg")).toHaveLength(1);
     expect(permissionButton.querySelector("span:last-child")?.className).toContain("leading-none");
-    expect(modelButton.className).toContain("h-full");
-    expect(modelButton.className).toContain("w-[190px]");
-    expect(modelButton.className).toContain("justify-center");
+    expect(agentModeButton.className).toContain("h-8");
+    expect(permissionButton.className).toContain("h-8");
+    expect(modelButton.className).toContain("h-8");
+    expect(modelButton.className).toContain("max-w-[200px]");
     expect(modelButton.className).toContain("leading-none");
     expect(modelButton.querySelector("span:first-child")?.className).not.toContain("top-");
-    expect(modelButton.querySelector("span:last-child")?.className).toContain("whitespace-nowrap");
-    expect(modelButton.querySelector("span:last-child")?.className).toContain("-top-[1.5px]");
-    expect(modelButton.querySelector("span:last-child")?.className).not.toContain("truncate");
-    expect(thinkingButton.className).toContain("h-full");
+    expect(modelButton.querySelector("span:last-child")?.className).toContain("truncate");
+    expect(thinkingButton.className).toContain("h-8");
     expect(thinkingButton.className).toContain("leading-none");
     expect(thinkingButton.querySelector("svg")).toBeNull();
   });
@@ -625,10 +624,10 @@ describe("ChatInput", () => {
     fireEvent.pointerMove(window, { clientY: 340, pointerId: 1 });
     fireEvent.pointerUp(window, { pointerId: 1 });
 
-    expect((shell as HTMLElement).style.height).toBe("155px");
+    expect((shell as HTMLElement).style.height).toBe("168px");
   });
 
-  it("keeps the composer shell background transparent", () => {
+  it("renders the composer shell with the unified main background", () => {
     render(
       <I18nProvider>
         <ChatInput
@@ -644,8 +643,10 @@ describe("ChatInput", () => {
     );
 
     const shellClassName = screen.getByTestId("chat-input-shell").className;
-    expect(shellClassName).toContain("bg-transparent");
-    expect(shellClassName).not.toContain("bg-[var(--mm-bg-composer)]");
+    expect(shellClassName).toContain("bg-[var(--mm-bg-main)]");
+    expect(shellClassName).not.toContain("bg-[var(--mm-bg-input)]");
+    expect(shellClassName).toContain("rounded-[12px]");
+    expect(shellClassName).toContain("shadow-[");
   });
 
   it("keeps reference composer controls pinned to the bottom while resizing", () => {
@@ -671,7 +672,7 @@ describe("ChatInput", () => {
     fireEvent.pointerMove(window, { clientY: 300, pointerId: 1 });
     fireEvent.pointerUp(window, { pointerId: 1 });
 
-    expect((shell as HTMLElement).style.height).toBe("195px");
+    expect((shell as HTMLElement).style.height).toBe("208px");
     expect(shell.className).toContain("flex-col");
     expect(screen.getByTestId("chat-input-reference-body").className).toContain("flex-1");
     expect(screen.getByTestId("chat-input-reference-controls").className).toContain("shrink-0");
@@ -725,7 +726,7 @@ describe("ChatInput", () => {
       throw new Error("Expected a visible stop button in the reference composer");
     }
     expect(stopButton.getAttribute("disabled")).toBeNull();
-    expect(stopButton.className).toContain("w-[32px]");
+    expect(stopButton.className).toContain("w-8");
 
     fireEvent.click(stopButton);
     expect(onStop).toHaveBeenCalledTimes(1);

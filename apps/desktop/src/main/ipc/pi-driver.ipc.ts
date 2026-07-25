@@ -26,7 +26,7 @@ export function setupPiDriverIpc(getPiDriver: () => PiDriver | null): void {
       logTag: '[pi-driver.ipc] pi:install failed:',
     }, async (driver) => {
       await driver.install();
-      return driver.detectSync();
+      return driver.detectSync({ force: true });
     });
   });
 
@@ -37,7 +37,7 @@ export function setupPiDriverIpc(getPiDriver: () => PiDriver | null): void {
       logTag: '[pi-driver.ipc] pi:update failed:',
     }, async (driver) => {
       await driver.update();
-      return driver.detectSync();
+      return driver.detectSync({ force: true });
     });
   });
 
@@ -48,7 +48,18 @@ export function setupPiDriverIpc(getPiDriver: () => PiDriver | null): void {
       logTag: '[pi-driver.ipc] pi:uninstall failed:',
     }, async (driver) => {
       await driver.uninstall();
-      return driver.detectSync();
+      return driver.detectSync({ force: true });
+    });
+  });
+
+  ipcMain.handle('pi:sync-to-global', async () => {
+    return withPiDriver(getPiDriver, {
+      failedErrorKey: 'ipcErrors.pi.syncFailed',
+      failedLabel: '同步 Pi 到全局 npm 失败',
+      logTag: '[pi-driver.ipc] pi:sync-to-global failed:',
+    }, async (driver) => {
+      await driver.syncToGlobal();
+      return driver.detectSync({ force: true });
     });
   });
 

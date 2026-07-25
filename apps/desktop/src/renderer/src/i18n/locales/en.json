@@ -237,6 +237,23 @@
       "connected": "Connected",
       "disconnected": "Disconnected"
     },
+    "contextUsage": "Context {{used}} / {{window}} ({{percent}}%)",
+    "contextUsageUnavailable": "Context usage unavailable",
+    "contextPanel": {
+      "title": "Context usage",
+      "usedLine": "Used {{used}} / {{window}}",
+      "rows": {
+        "context": "Current context",
+        "sessionTotal": "Session total tokens",
+        "model": "Model"
+      },
+      "footnote": "Per-category breakdown (system / tools / messages) is not available from the SDK; values are estimated context-window occupancy.",
+      "compact": "Compact current session",
+      "compacting": "Compacting…",
+      "compactTriggered": "Context compaction triggered",
+      "compactFailed": "Compaction failed. Please try again.",
+      "compactUnavailable": "Cannot compact (workspace required)"
+    },
     "session": {
       "untitled": "Untitled session",
       "renameAria": "Rename current session",
@@ -307,7 +324,7 @@
       "ready": "Describe what you want to build or change...",
       "noConnection": "Pi CLI not connected. Please make sure `pi` is installed and on PATH.",
       "modelRequired": "Configure a model before starting a conversation",
-      "reference": "Type a message, use / for commands or @ to reference files...",
+      "reference": "Message, / commands, @ files",
       "planRunning": "Executing a plan. New input will be sent as follow-up instructions.",
       "taskRunning": "Task running. New input will be sent as additional instructions."
     },
@@ -1122,7 +1139,8 @@
       "detectFailed": "Failed to detect Pi status: {{message}}",
       "installFailed": "Failed to install Pi CLI: {{message}}",
       "updateFailed": "Failed to update Pi CLI: {{message}}",
-      "uninstallFailed": "Failed to uninstall Pi CLI: {{message}}"
+      "uninstallFailed": "Failed to uninstall Pi CLI: {{message}}",
+      "syncFailed": "Failed to sync Pi to global npm: {{message}}"
     },
     "updater": {
       "checkFailed": "Failed to check for app updates: {{message}}",
@@ -1191,6 +1209,12 @@
     "loading": {
       "files": "Loading file workspace...",
       "terminal": "Loading terminal..."
+    }
+  },
+  "workbenchRail": {
+    "ariaLabel": "Workbench rail",
+    "tabs": {
+      "context": "Context"
     }
   },
   "titlebar": {

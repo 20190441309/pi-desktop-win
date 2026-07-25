@@ -738,15 +738,18 @@ export function ChatView({
       onPrefillConsumed={() => setPrefill((p) => ({ ...p, text: '' }))}
       focusKey={composerFocusKey}
       referenceFrame
+      contextPercent={runtimeState?.contextPercent}
+      contextTokens={runtimeState?.contextTokens}
+      contextWindow={runtimeState?.contextWindow}
     />
   ) : null;
   const renderedComposer = composer && globalComposerRoot ? createPortal(composer, globalComposerRoot) : composer;
 
   return (
-    <div data-testid="chat-view-root" className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--mm-bg-input)] text-[var(--mm-text-primary)]">
+    <div data-testid="chat-view-root" className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-[var(--mm-bg-main)] text-[var(--mm-text-primary)]">
       <div
         data-testid="chat-conversation-header"
-        className="grid min-h-[44px] shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--mm-border)] bg-[var(--mm-bg-input)] px-4 text-[12px]"
+        className="grid min-h-[44px] shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-[var(--mm-border)] bg-[var(--mm-bg-main)] px-4 text-[12px]"
       >
         <div className="flex min-w-0 items-center gap-2 overflow-hidden text-[var(--mm-text-primary)]">
           <div className="shrink-0">{workspaceControl}</div>
@@ -784,10 +787,10 @@ export function ChatView({
             </>
           ) : null}
         </div>
-        <div className="pi-motion-status-pill flex h-7 shrink-0 items-center justify-end gap-3 text-[var(--mm-text-secondary)]" data-motion-state={isStreaming ? "running" : isConnected ? "connected" : "disconnected"}>
+        <div className="pi-motion-status-pill flex h-7 shrink-0 items-center justify-end gap-3 text-[12px] leading-none text-[var(--mm-text-secondary)]" data-motion-state={isStreaming ? "running" : isConnected ? "connected" : "disconnected"}>
           <span className="inline-flex h-7 shrink-0 items-center font-mono tabular-nums leading-none text-[var(--mm-text-primary)]">{usageSummary}</span>
-          <span className="inline-flex items-center gap-2">
-            <span className={`h-1.5 w-1.5 rounded-full ${isStreaming ? "pi-motion-running-dot bg-[var(--color-success)]" : isConnected ? "bg-[var(--color-success)]" : "bg-[var(--color-error)]"}`} aria-hidden="true" />
+          <span className="inline-flex h-7 items-center gap-2">
+            <span className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${isStreaming ? "pi-motion-running-dot bg-[var(--color-success)]" : isConnected ? "bg-[var(--color-success)]" : "bg-[var(--color-error)]"}`} aria-hidden="true" />
             <span key={connectionLabel} className="pi-motion-status-text inline-flex h-7 items-center leading-none" role="status" aria-label={connectionLabel}>{connectionLabel}</span>
           </span>
           {onToggleRightRail ? (

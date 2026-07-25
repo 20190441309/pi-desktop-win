@@ -67,7 +67,7 @@ describe("MiniMaxCode window chrome interactivity", () => {
         expect(document.getElementById("pi-global-composer-root")?.className ?? "").toContain("pointer-events-auto");
         expect(document.getElementById("pi-global-composer-root")?.className ?? "").toContain("shrink-0");
         expect(document.getElementById("pi-global-composer-root")?.className ?? "").not.toContain("absolute");
-        expect(document.getElementById("pi-global-composer-root")?.className ?? "").toContain("bg-[var(--mm-bg-input)]");
+        expect(document.getElementById("pi-global-composer-root")?.className ?? "").toContain("bg-transparent");
         expect(document.querySelector('[data-mmcode-region="center"]')?.querySelector("#pi-global-composer-root")).toBeTruthy();
     });
 
@@ -122,6 +122,21 @@ describe("MiniMaxCode window chrome interactivity", () => {
         expect(document.querySelector('[data-mmcode-region="left"]')?.getAttribute("data-collapsed")).toBe("true");
         expect(document.querySelector('[data-mmcode-region="left"]')?.firstElementChild?.className ?? "").toContain("pi-motion-rail-content");
         expect(document.querySelector('[data-mmcode-region="center"]')?.className ?? "").toContain("pl-10");
+    });
+
+    it("hides the right floating toggle when rightSlot is null even if onCollapseRight is provided", () => {
+        render(
+            <MiniMaxCodeLayout
+                leftSlot={<div>对话</div>}
+                centerSlot={<div>主内容</div>}
+                rightSlot={null}
+                rightCollapsed
+                onCollapseRight={() => undefined}
+            />,
+        );
+
+        expect(screen.queryByRole("button", { name: "展开右侧栏" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "折叠右侧栏" })).toBeNull();
     });
 
     it("uses the provided sidebar width for both body and titlebar", () => {

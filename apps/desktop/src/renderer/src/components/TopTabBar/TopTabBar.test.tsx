@@ -6,7 +6,7 @@ import { I18nProvider } from "../../i18n";
 import { TopTabBar } from "./TopTabBar";
 
 describe("TopTabBar", () => {
-  it("renders four section tabs and notifies onTabChange", () => {
+  it("renders three section tabs and notifies onTabChange", () => {
     const onTabChange = vi.fn();
     render(
       <I18nProvider>
@@ -14,10 +14,10 @@ describe("TopTabBar", () => {
       </I18nProvider>,
     );
     const tabs = screen.getAllByRole("tab");
-    expect(tabs.length).toBe(4);
+    expect(tabs.length).toBe(3);
     expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
-    fireEvent.click(tabs[2]!);
-    expect(onTabChange).toHaveBeenCalledWith("workbench");
+    fireEvent.click(tabs[1]!);
+    expect(onTabChange).toHaveBeenCalledWith("run");
   });
 
   it("renders settings button when onOpenSettings provided", () => {
